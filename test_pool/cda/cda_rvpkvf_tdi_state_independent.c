@@ -892,8 +892,9 @@ cleanup:
       (val_smmu_restore_dpt_coverage(&dpt_cfg_state) != ACS_STATUS_PASS))
     result = ACS_STATUS_FAIL;
 
-  if (pgt_created != 0u)
-    val_rlm_pgt_destroy(&pgt_desc);
+  if ((pgt_created != 0u) &&
+      (val_cda_release_dma_mapping(&master, &pgt_desc, 1u) != ACS_STATUS_PASS))
+    result = ACS_STATUS_FAIL;
   if (smmu_enabled != 0u)
     (void)val_smmu_disable(master.smmu_index);
 

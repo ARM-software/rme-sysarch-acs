@@ -171,11 +171,27 @@ val_cda_seed_realm_cache_line(uint64_t target_hpa,
       ACS_STATUS_PASS)
     return ACS_STATUS_ERR;
 
-  if ((val_memory_write_el3((uint64_t)seed_alias,
-                            (uint32_t)value) != ACS_STATUS_PASS) ||
-      (val_memory_write_el3((uint64_t)seed_alias + sizeof(uint32_t),
-                            (uint32_t)(value >> 32)) != ACS_STATUS_PASS))
-    return ACS_STATUS_ERR;
+  /* A rejected CXL.mem write can abort before the readback below. Protect
+   * both seed writes so an IDE or access-policy failure reaches test cleanup.
+   */
+  for (uint32_t word = 0u; word < 2u; ++word)
+  {
+    uint64_t address = (uint64_t)seed_alias + word * sizeof(uint32_t);
+
+    fault_seen = 0u;
+    esr = 0u;
+    if ((val_memory_write32_el3_protected_with_esr(address,
+                                                     (uint32_t)(value >> (word * 32u)),
+                                                     &fault_seen,
+                                                     &esr) != ACS_STATUS_PASS) ||
+        (fault_seen != 0u))
+    {
+      val_print(ACS_PRINT_ERR, " CDA: Realm backing write failed at HPA 0x%llx", target_hpa);
+      val_print(ACS_PRINT_ERR, " CDA: backing write VA 0x%llx", address);
+      val_print(ACS_PRINT_ERR, " CDA: backing write ESR_EL3 0x%llx", esr);
+      return ACS_STATUS_ERR;
+    }
+  }
 
   /* Recover unexpected read aborts so setup fails without terminating the suite. */
   fault_seen = 0u;
@@ -350,13 +366,49 @@ val_cda_prepare_realm_dma_mapping(uint32_t endpoint_bdf,
   val_pe_reg_write(VTTBR, pgt_desc->pgt_base);
   if (val_smmu_rlm_map_el3(master, pgt_desc) != 0u)
   {
-    val_rlm_pgt_destroy(pgt_desc);
-    pgt_desc->pgt_base = 0u;
+    (void)val_cda_release_dma_mapping(master, pgt_desc, 1u);
     (void)val_smmu_disable(smmu_index);
     master->smmu_index = ACS_INVALID_INDEX;
     return ACS_STATUS_ERR;
   }
 
+  return ACS_STATUS_PASS;
+}
+
+/**
+ * Detach a quiesced stream before freeing its translation tables. Keep the
+ * allocation on an invalidation failure: disabling translation alone does not
+ * retire cached descriptors when a later test re-enables the SMMU.
+ */
+uint32_t
+val_cda_release_dma_mapping(smmu_master_attributes_t *master,
+                             pgt_descriptor_t *pgt_desc, uint32_t realm)
+{
+  uint32_t status;
+
+  if (master == NULL || pgt_desc == NULL)
+    return ACS_STATUS_ERR;
+  if (pgt_desc->pgt_base == 0u)
+    return ACS_STATUS_PASS;
+  if (master->smmu_index == ACS_INVALID_INDEX)
+    return ACS_STATUS_ERR;
+
+  status = realm ? val_smmu_rlm_unmap_el3(master) : val_smmu_unmap(*master);
+  if (status != 0u)
+  {
+    val_print(ACS_PRINT_ERR, " CDA: retaining DMA tables; detach failed for SID 0x%x",
+              master->streamid);
+    return ACS_STATUS_ERR;
+  }
+
+  if (realm)
+  {
+    if (val_rlm_pgt_destroy(pgt_desc) != 0u)
+      return ACS_STATUS_ERR;
+  }
+  else
+    val_pgt_destroy(*pgt_desc);
+  pgt_desc->pgt_base = 0u;
   return ACS_STATUS_PASS;
 }
 
@@ -492,7 +544,7 @@ val_cda_init_dcm_window_context(uint32_t decoder_index,
   @brief  Restore decoder and RME-CDA state saved for a DCM window.
 **/
 uint32_t
-val_cda_restore_dcm_window(const VAL_CDA_DCM_WINDOW_CONTEXT *context)
+val_cda_restore_dcm_window(VAL_CDA_DCM_WINDOW_CONTEXT *context)
 {
   uint32_t restore_status;
   uint32_t readback;
@@ -518,30 +570,8 @@ val_cda_restore_dcm_window(const VAL_CDA_DCM_WINDOW_CONTEXT *context)
     }
   }
 
-  if ((context->endpoint_decoder_valid != 0u) &&
-      (((context->endpoint_decoder_size_orig == 0u) &&
-        (val_cxl_disable_component_decoder(context->endpoint_index,
-                                           context->decoder_index)
-         != ACS_STATUS_PASS)) ||
-       ((context->endpoint_decoder_size_orig != 0u) &&
-        (val_cxl_program_component_decoder(context->endpoint_index,
-                                           context->decoder_index,
-                                           context->endpoint_decoder_base_orig,
-                                           context->endpoint_decoder_size_orig)
-         != ACS_STATUS_PASS))))
-  {
-    restore_status = ACS_STATUS_ERR;
-  }
-
-  if ((context->host_decoder_valid != 0u) &&
-      (val_cxl_restore_host_decoder(context->host_index,
-                                    context->decoder_index,
-                                    context->host_decoder_base_orig,
-                                    context->host_decoder_size_orig,
-                                    1u,
-                                    context->host_target_low_orig,
-                                    context->host_target_high_orig)
-       != ACS_STATUS_PASS))
+  if (val_cxl_restore_decoders(&context->host_decoder,
+                                &context->endpoint_decoder) != ACS_STATUS_PASS)
   {
     restore_status = ACS_STATUS_ERR;
   }
@@ -670,27 +700,6 @@ val_cda_prepare_dcm_window_internal(
                                     &candidate.window_size) != ACS_STATUS_PASS)
       continue;
 
-    if ((val_cxl_get_decoder(candidate.host_index,
-                             decoder_index,
-                             &candidate.host_decoder_base_orig,
-                             &candidate.host_decoder_size_orig) != 0u) ||
-        (val_cxl_get_host_decoder_target(candidate.host_index,
-                                         decoder_index,
-                                         &candidate.host_target_low_orig,
-                                         &candidate.host_target_high_orig) != 0u))
-      continue;
-    candidate.host_decoder_valid = 1u;
-
-    if (val_cxl_get_component_decoder(candidate.endpoint_index,
-                                      decoder_index,
-                                      &candidate.endpoint_decoder_base_orig,
-                                      &candidate.endpoint_decoder_size_orig) != 0u)
-    {
-      (void)val_cda_restore_dcm_window(&candidate);
-      continue;
-    }
-    candidate.endpoint_decoder_valid = 1u;
-
     if ((val_pcie_read_cfg(candidate.root_bdf,
                            candidate.rmecda_cap_base + RMECDA_CTL1_OFFSET,
                            &candidate.rmecda_ctl1_orig) != PCIE_SUCCESS) ||
@@ -724,21 +733,29 @@ val_cda_prepare_dcm_window_internal(
       continue;
     }
 
-    if ((val_cxl_program_host_decoder_for_root(candidate.root_bdf,
-                                               candidate.host_index,
-                                               decoder_index,
-                                               candidate.window_base,
-                                               candidate.window_size)
+    /* Save both windows before routing or enabling endpoint HDM decoding. */
+    if ((val_cxl_prepare_decoders(candidate.host_index, candidate.endpoint_index,
+                                   decoder_index, candidate.root_bdf,
+                                   &candidate.host_decoder,
+                                   &candidate.endpoint_decoder)
          != ACS_STATUS_PASS) ||
-        (val_cxl_program_component_decoder(candidate.endpoint_index,
-                                           decoder_index,
-                                           candidate.window_base,
-                                           candidate.window_size)
+        (val_cxl_program_saved_decoder(&candidate.host_decoder,
+                                         candidate.window_base,
+                                         candidate.window_size)
+         != ACS_STATUS_PASS) ||
+        (val_cxl_program_saved_decoder(&candidate.endpoint_decoder,
+                                         candidate.window_base,
+                                         candidate.window_size)
          != ACS_STATUS_PASS))
     {
       (void)val_cda_restore_dcm_window(&candidate);
       continue;
     }
+
+    val_print(ACS_PRINT_DEBUG, " CDA: endpoint HDM global control before setup 0x%x",
+              candidate.endpoint_decoder.global_control);
+    val_print(ACS_PRINT_DEBUG, " CDA: endpoint HDM global control after setup 0x%x",
+              val_mmio_read(candidate.endpoint_decoder.cap_base + CXL_HDM_GLOBAL_CTRL_OFFSET));
 
     ctl1_programmed = candidate.rmecda_ctl1_orig |
                       RMECDA_CTL1_TDISP_EN_MASK |

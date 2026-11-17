@@ -351,6 +351,8 @@ typedef struct {
 
 #define CXL_IDE_MODE_SKID        0u
 #define CXL_IDE_MODE_CONTAINMENT 1u
+/* Raw EL3 backend result, matching pal_el3/include/pal_el3_cxl_ide.h. */
+#define CXL_IDE_UNSUPPORTED      2u
 
 /* CXL.cachemem uses a paired RX/TX key bank, relative to the Root Port. */
 typedef struct {

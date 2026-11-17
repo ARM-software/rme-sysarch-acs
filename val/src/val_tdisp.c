@@ -648,6 +648,22 @@ val_tdisp_lock_interface(uint32_t endpoint_bdf,
   if (status != ACS_STATUS_PASS)
     goto close_session;
 
+  /* A preceding failed test may have closed SPDM with the TDI still in RUN.
+   * STOP is required before a new LOCK; closing SPDM does not unlock the TDI.
+   */
+  status = val_tdisp_get_interface_state(spdm_ctx, session_id,
+                                        interface_id_out, &tdi_state);
+  if (status != ACS_STATUS_PASS)
+    goto close_session;
+  if (tdi_state != PCI_TDISP_INTERFACE_STATE_CONFIG_UNLOCKED)
+  {
+    val_print(ACS_PRINT_WARN, " TDISP: recovering state 0x%x before LOCK", tdi_state);
+    val_print(ACS_PRINT_WARN, " EP BDF 0x%x", endpoint_bdf);
+    status = val_tdisp_stop_to_config_unlocked(spdm_ctx, session_id, interface_id_out);
+    if (status != ACS_STATUS_PASS)
+      goto close_session;
+  }
+
   lock_param.mmio_reporting_offset = mmio_reporting_offset;
   status = val_spdm_send_pci_tdisp_lock_interface(spdm_ctx,
                                                   session_id,

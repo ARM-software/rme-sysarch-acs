@@ -56,13 +56,8 @@ typedef struct {
   uint32_t endpoint_bdf;
   uint64_t window_base;
   uint64_t window_size;
-  uint64_t host_decoder_base_orig;
-  uint64_t host_decoder_size_orig;
-  uint64_t endpoint_decoder_base_orig;
-  uint64_t endpoint_decoder_size_orig;
-  uint32_t host_target_low_orig;
-  uint32_t host_target_high_orig;
-  uint32_t host_target_valid;
+  CXL_DECODER_STATE host_decoder;
+  CXL_DECODER_STATE endpoint_decoder;
   uint32_t rmecda_ctl1_orig;
   uint32_t rmecda_ctl1_valid;
   uint32_t rmecda_ctl3_orig;
@@ -89,7 +84,7 @@ init_context(TEST_CONTEXT *context)
 }
 
 static uint32_t
-restore_context_state(const TEST_CONTEXT *context)
+restore_context_state(TEST_CONTEXT *context)
 {
   uint32_t restore_status;
   uint32_t readback;
@@ -168,24 +163,8 @@ restore_context_state(const TEST_CONTEXT *context)
     }
   }
 
-  if ((context->endpoint_index != CXL_COMPONENT_INVALID_INDEX) &&
-      (context->endpoint_decoder_size_orig != 0u) &&
-      (val_cxl_program_component_decoder(context->endpoint_index,
-                                         DECODER_SLOT,
-                                         context->endpoint_decoder_base_orig,
-                                         context->endpoint_decoder_size_orig)
-       != ACS_STATUS_PASS))
-  {
-    restore_status = ACS_STATUS_ERR;
-  }
-
-  if (val_cxl_restore_host_decoder(context->host_index,
-                                   DECODER_SLOT,
-                                   context->host_decoder_base_orig,
-                                   context->host_decoder_size_orig,
-                                   context->host_target_valid,
-                                   context->host_target_low_orig,
-                                   context->host_target_high_orig)
+  if (val_cxl_restore_decoders(&context->host_decoder,
+                                &context->endpoint_decoder)
       != ACS_STATUS_PASS)
     restore_status = ACS_STATUS_ERR;
 
@@ -301,7 +280,8 @@ install_smmu_mapping(const smmu_master_attributes_t *master,
   val_pe_reg_write(VTTBR, pgt_desc.pgt_base);
   if (val_smmu_rlm_map_el3((smmu_master_attributes_t *)master, &pgt_desc))
   {
-    val_rlm_pgt_destroy(&pgt_desc);
+    (void)val_cda_release_dma_mapping((smmu_master_attributes_t *)master,
+                                       &pgt_desc, 1u);
     return ACS_STATUS_ERR;
   }
 
@@ -424,25 +404,6 @@ prepare_context(TEST_CONTEXT *context)
                                     &candidate.window_size) != ACS_STATUS_PASS)
       continue;
 
-    if (val_cxl_get_decoder(candidate.host_index,
-                            DECODER_SLOT,
-                            &candidate.host_decoder_base_orig,
-                            &candidate.host_decoder_size_orig) != 0u)
-      continue;
-
-    if (val_cxl_get_host_decoder_target(candidate.host_index,
-                                        DECODER_SLOT,
-                                        &candidate.host_target_low_orig,
-                                        &candidate.host_target_high_orig) != 0u)
-      continue;
-    candidate.host_target_valid = 1u;
-
-    if (val_cxl_get_component_decoder(candidate.endpoint_index,
-                                      DECODER_SLOT,
-                                      &candidate.endpoint_decoder_base_orig,
-                                      &candidate.endpoint_decoder_size_orig) != 0u)
-      continue;
-
     if (val_pcie_read_cfg(candidate.root_bdf,
                           candidate.rmecda_cap_base + RMECDA_CTL1_OFFSET,
                           &candidate.rmecda_ctl1_orig) != PCIE_SUCCESS)
@@ -497,24 +458,38 @@ prepare_context(TEST_CONTEXT *context)
       continue;
     }
 
-    if (val_cxl_program_host_decoder_for_root(candidate.root_bdf,
-                                             candidate.host_index,
-                                             DECODER_SLOT,
-                                             candidate.window_base,
-                                             candidate.window_size) != ACS_STATUS_PASS)
+    /* Save both windows and route the host decoder before locking the TDI. */
+    if (val_cxl_prepare_decoders(candidate.host_index, candidate.endpoint_index,
+                                  DECODER_SLOT, candidate.root_bdf,
+                                  &candidate.host_decoder,
+                                  &candidate.endpoint_decoder) != ACS_STATUS_PASS)
+    {
+      (void)restore_context_state(&candidate);
+      val_print(ACS_PRINT_DEBUG, " RLMFLX: failed to prepare decoders", 0);
+      continue;
+    }
+
+    if (val_cxl_program_saved_decoder(&candidate.host_decoder,
+                                       candidate.window_base,
+                                       candidate.window_size) != ACS_STATUS_PASS)
     {
       (void)restore_context_state(&candidate);
       continue;
     }
 
-    if (val_cxl_program_component_decoder(candidate.endpoint_index,
-                                          DECODER_SLOT,
-                                          candidate.window_base,
-                                          candidate.window_size) != ACS_STATUS_PASS)
+    /* This also enables endpoint HDM decoding and verifies the enable readback. */
+    if (val_cxl_program_saved_decoder(&candidate.endpoint_decoder,
+                                       candidate.window_base,
+                                       candidate.window_size) != ACS_STATUS_PASS)
     {
       (void)restore_context_state(&candidate);
       continue;
     }
+
+    val_print(ACS_PRINT_DEBUG, " RLMFLX: endpoint HDM global control before setup 0x%x",
+              candidate.endpoint_decoder.global_control);
+    val_print(ACS_PRINT_DEBUG, " RLMFLX: endpoint HDM global control after setup 0x%x",
+              val_mmio_read(candidate.endpoint_decoder.cap_base + CXL_HDM_GLOBAL_CTRL_OFFSET));
 
     /* Admit the selected TDI's requester ID before locking the stream policy. */
     endpoint_rid = (uint32_t)PCIE_CREATE_BDF_PACKED(candidate.endpoint_bdf);
@@ -1133,11 +1108,13 @@ cleanup:
   if (pgt_desc_new.pgt_base != 0u)
     (void)val_add_gpt_entry_el3(pgt_desc_new.pgt_base, GPT_ANY);
 
-  if (old_pgt_created != 0u)
-    val_rlm_pgt_destroy(&pgt_desc_old);
+  if ((old_pgt_created != 0u) &&
+      (val_cda_release_dma_mapping(&master, &pgt_desc_old, 1u) != ACS_STATUS_PASS))
+    result = ACS_STATUS_FAIL;
 
-  if (new_pgt_created != 0u)
-    val_rlm_pgt_destroy(&pgt_desc_new);
+  if ((new_pgt_created != 0u) &&
+      (val_cda_release_dma_mapping(&master, &pgt_desc_new, 1u) != ACS_STATUS_PASS))
+    result = ACS_STATUS_FAIL;
 
   if (smmu_active != 0u)
     (void)val_smmu_disable(master.smmu_index);

@@ -64,11 +64,8 @@ typedef struct {
   uint64_t window_size;
   uint64_t test_size;
   uint64_t invalid_base;
-  uint64_t host_decoder_base_orig;
-  uint64_t host_decoder_size_orig;
-  uint64_t endpoint_decoder_base_orig;
-  uint64_t endpoint_decoder_size_orig;
-  uint32_t decoder_state_saved;
+  CXL_DECODER_STATE host_decoder;
+  CXL_DECODER_STATE endpoint_decoder;
 } RWFYLW_CONTEXT;
 
 typedef struct {
@@ -283,33 +280,20 @@ find_test_context(RWFYLW_CONTEXT *context)
 static uint32_t
 save_decoder_state(RWFYLW_CONTEXT *context)
 {
+  uint32_t status;
+
   if (context == NULL)
     return ACS_STATUS_ERR;
 
-  /*
-   * Decoder state is restored only if it was readable.  Some platforms may not
-   * have decoder 0 committed before ACS programs its own known-good window.
-   */
-  if (val_cxl_get_decoder(context->host_index,
-                          CXL_HDM_DECODER_SLOT_DEFAULT,
-                          &context->host_decoder_base_orig,
-                          &context->host_decoder_size_orig) != 0u)
-  {
-    context->host_decoder_base_orig = 0u;
-    context->host_decoder_size_orig = 0u;
-  }
+  status = val_cxl_save_decoder(
+      val_cxl_get_info(CXL_INFO_COMPONENT_BASE, context->host_index),
+      CXL_HDM_DECODER_SLOT_DEFAULT, &context->host_decoder);
+  if (status != ACS_STATUS_PASS)
+    return status;
 
-  if (val_cxl_get_component_decoder(context->endpoint_index,
-                                    CXL_HDM_DECODER_SLOT_DEFAULT,
-                                    &context->endpoint_decoder_base_orig,
-                                    &context->endpoint_decoder_size_orig) != 0u)
-  {
-    context->endpoint_decoder_base_orig = 0u;
-    context->endpoint_decoder_size_orig = 0u;
-  }
-
-  context->decoder_state_saved = 1u;
-  return ACS_STATUS_PASS;
+  return val_cxl_save_decoder(
+      val_cxl_get_component_info(CXL_COMPONENT_INFO_COMPONENT_BASE, context->endpoint_index),
+      CXL_HDM_DECODER_SLOT_DEFAULT, &context->endpoint_decoder);
 }
 
 static uint32_t
@@ -397,66 +381,33 @@ restore_rmecda_ctl1(const RWFYLW_CONTEXT *context)
 }
 
 static uint32_t
-restore_decoder_state(const RWFYLW_CONTEXT *context)
+restore_decoder_state(RWFYLW_CONTEXT *context)
 {
-  uint32_t status;
-  uint32_t restore_status;
-
   if (context == NULL)
     return ACS_STATUS_ERR;
 
-  if (context->decoder_state_saved == 0u)
-    return ACS_STATUS_PASS;
-
-  /*
-   * Caller clears RMECDA protection before entering this helper.  Restoring HDM
-   * decoders while TDISP_EN/LINK_STR_LOCK are active would correctly be blocked
-   * by the device model.
-   */
-  restore_status = ACS_STATUS_PASS;
-
-  if (context->host_decoder_size_orig != 0u)
-  {
-    status = val_cxl_program_host_decoder(context->host_index,
-                                          CXL_HDM_DECODER_SLOT_DEFAULT,
-                                          context->host_decoder_base_orig,
-                                          context->host_decoder_size_orig);
-    if (status != ACS_STATUS_PASS)
-      restore_status = ACS_STATUS_ERR;
-  }
-
-  if (context->endpoint_decoder_size_orig != 0u)
-  {
-    status = val_cxl_program_component_decoder(context->endpoint_index,
-                                               CXL_HDM_DECODER_SLOT_DEFAULT,
-                                               context->endpoint_decoder_base_orig,
-                                               context->endpoint_decoder_size_orig);
-    if (status != ACS_STATUS_PASS)
-      restore_status = ACS_STATUS_ERR;
-  }
-
-  return restore_status;
+  /* Caller clears RMECDA protection before restoring the complete snapshots. */
+  return val_cxl_restore_decoders(&context->host_decoder, &context->endpoint_decoder);
 }
 
 static uint32_t
-program_consistent_decoders(const RWFYLW_CONTEXT *context)
+program_consistent_decoders(RWFYLW_CONTEXT *context)
 {
   uint32_t status;
 
   if (context == NULL)
     return ACS_STATUS_ERR;
 
-  status = val_cxl_program_host_decoder(context->host_index,
-                                        CXL_HDM_DECODER_SLOT_DEFAULT,
-                                        context->window_base,
-                                        context->test_size);
+  status = val_cxl_program_saved_decoder(&context->host_decoder,
+                                         context->window_base,
+                                         context->test_size);
   if (status != ACS_STATUS_PASS)
     return status;
 
-  return val_cxl_program_component_decoder(context->endpoint_index,
-                                           CXL_HDM_DECODER_SLOT_DEFAULT,
-                                           context->window_base,
-                                           context->test_size);
+  /* Normal setup enables HDM; the later protected mutation remains a raw write. */
+  return val_cxl_program_saved_decoder(&context->endpoint_decoder,
+                                        context->window_base,
+                                        context->test_size);
 }
 
 static uint32_t
@@ -773,6 +724,12 @@ payload(void)
   }
 
   status = save_decoder_state(&context);
+  if (status == ACS_STATUS_SKIP)
+  {
+    val_print(ACS_PRINT_INFO, " RWFYLW: decoder cannot be borrowed and restored", 0);
+    val_set_status(pe_index, "SKIP", 01);
+    return;
+  }
   if (status != ACS_STATUS_PASS)
   {
     val_print(ACS_PRINT_ERR, " RWFYLW: failed to save decoder state", 0);

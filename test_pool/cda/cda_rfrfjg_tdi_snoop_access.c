@@ -51,9 +51,7 @@ typedef struct {
   uint32_t endpoint_bdf;
   uint32_t host_index;
   uint64_t dcm_hpa[RFRFJG_PAGE_COUNT];
-  uint64_t endpoint_decoder_base_orig;
-  uint64_t endpoint_decoder_size_orig;
-  uint32_t endpoint_decoder_changed;
+  CXL_DECODER_STATE endpoint_decoder;
   uint32_t rmecda_ctl1_orig;
   uint32_t rmecda_ctl1_valid;
   uint32_t rmecda_ctl3_orig;
@@ -77,7 +75,7 @@ init_context(TEST_CONTEXT *context)
 }
 
 static uint32_t
-restore_context_state(const TEST_CONTEXT *context)
+restore_context_state(TEST_CONTEXT *context)
 {
   uint32_t ctl1_unlocked;
   uint32_t readback;
@@ -164,13 +162,7 @@ restore_context_state(const TEST_CONTEXT *context)
     status = ACS_STATUS_ERR;
   }
 
-  if ((context->endpoint_decoder_changed != 0u) &&
-      (context->endpoint_decoder_size_orig != 0u) &&
-      (val_cxl_program_component_decoder(context->endpoint_index,
-                                         DECODER_SLOT,
-                                         context->endpoint_decoder_base_orig,
-                                         context->endpoint_decoder_size_orig)
-       != ACS_STATUS_PASS))
+  if (val_cxl_restore_decoder(&context->endpoint_decoder) != ACS_STATUS_PASS)
   {
     val_print(ACS_PRINT_WARN, " RFRFJG: endpoint decoder restore failed", 0);
     status = ACS_STATUS_ERR;
@@ -274,13 +266,8 @@ prepare_context(TEST_CONTEXT *context)
                                      &window_size) != ACS_STATUS_PASS))
       continue;
 
-    if (val_cxl_get_component_decoder(candidate.endpoint_index,
-                                      DECODER_SLOT,
-                                      &candidate.endpoint_decoder_base_orig,
-                                      &candidate.endpoint_decoder_size_orig) != 0u)
-      continue;
-
-    if (candidate.endpoint_decoder_size_orig == 0u)
+    if (val_cxl_save_decoder(endpoint->component_reg_base, DECODER_SLOT,
+                              &candidate.endpoint_decoder) != ACS_STATUS_PASS)
       continue;
 
     if (val_cxl_enable_mem(candidate.endpoint_bdf) != ACS_STATUS_PASS)
@@ -290,20 +277,13 @@ prepare_context(TEST_CONTEXT *context)
       continue;
     }
 
-    /* Program the endpoint decoder only when its current range differs. */
-    if ((candidate.endpoint_decoder_base_orig != window_base) ||
-        (candidate.endpoint_decoder_size_orig != window_size))
+    /* A matching window still needs endpoint HDM decoding enabled. */
+    if (val_cxl_program_saved_decoder(&candidate.endpoint_decoder,
+                                       window_base, window_size) != ACS_STATUS_PASS)
     {
-      if (val_cxl_program_component_decoder(candidate.endpoint_index,
-                                            DECODER_SLOT,
-                                            window_base,
-                                            window_size) != ACS_STATUS_PASS)
-      {
-        if (restore_context_state(&candidate) != ACS_STATUS_PASS)
-          return ACS_STATUS_ERR;
-        continue;
-      }
-      candidate.endpoint_decoder_changed = 1u;
+      if (restore_context_state(&candidate) != ACS_STATUS_PASS)
+        return ACS_STATUS_ERR;
+      continue;
     }
 
     status = select_test_pages(window_base,

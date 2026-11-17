@@ -318,8 +318,8 @@ install_pas_mappings(const smmu_master_attributes_t *master,
   val_pe_reg_write(VTTBR, pgt_desc->pgt_base);
   if (val_smmu_rlm_map_el3((smmu_master_attributes_t *)master, pgt_desc) != 0u)
   {
-    val_rlm_pgt_destroy(pgt_desc);
-    pgt_desc->pgt_base = 0u;
+    (void)val_cda_release_dma_mapping((smmu_master_attributes_t *)master,
+                                       pgt_desc, 1u);
     return ACS_STATUS_ERR;
   }
 
@@ -677,8 +677,9 @@ cleanup:
   if (pgt_desc.pgt_base != 0u)
     (void)val_add_gpt_entry_el3(pgt_desc.pgt_base, GPT_ANY);
 
-  if (pgt_created != 0u)
-    val_rlm_pgt_destroy(&pgt_desc);
+  if ((pgt_created != 0u) &&
+      (val_cda_release_dma_mapping(&master, &pgt_desc, 1u) != ACS_STATUS_PASS))
+    result = ACS_STATUS_FAIL;
 
   if (smmu_enabled != 0u)
     (void)val_smmu_disable(master.smmu_index);

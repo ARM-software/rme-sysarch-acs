@@ -29,14 +29,8 @@ typedef struct {
   uint32_t endpoint_bdf;
   uint64_t window_base;
   uint64_t window_size;
-  uint64_t host_decoder_base_orig;
-  uint64_t host_decoder_size_orig;
-  uint64_t endpoint_decoder_base_orig;
-  uint64_t endpoint_decoder_size_orig;
-  uint32_t host_target_low_orig;
-  uint32_t host_target_high_orig;
-  uint32_t host_decoder_valid;
-  uint32_t endpoint_decoder_valid;
+  CXL_DECODER_STATE host_decoder;
+  CXL_DECODER_STATE endpoint_decoder;
   uint32_t rmecda_ctl1_orig;
   uint32_t rmecda_ctl1_valid;
   uint32_t rmecda_cap_base;
@@ -108,6 +102,9 @@ uint32_t val_cda_prepare_realm_dma_mapping(
                                        uint64_t page_size,
                                        smmu_master_attributes_t *master,
                                        pgt_descriptor_t *pgt_desc);
+uint32_t val_cda_release_dma_mapping(smmu_master_attributes_t *master,
+                                      pgt_descriptor_t *pgt_desc,
+                                      uint32_t realm);
 uint32_t val_cda_populate_realm_device_cache_line(
                                        uint32_t endpoint_bdf,
                                        volatile uint64_t *realm_alias,
@@ -134,6 +131,6 @@ uint32_t val_cda_prepare_generic_dcm_window_from_root_index(
                                     uint32_t decoder_index,
                                     uint32_t start_root_index,
                                     VAL_CDA_DCM_WINDOW_CONTEXT *context);
-uint32_t val_cda_restore_dcm_window(const VAL_CDA_DCM_WINDOW_CONTEXT *context);
+uint32_t val_cda_restore_dcm_window(VAL_CDA_DCM_WINDOW_CONTEXT *context);
 
 #endif

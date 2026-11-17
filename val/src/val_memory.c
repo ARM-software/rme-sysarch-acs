@@ -352,6 +352,51 @@ val_memory_write_el3(uint64_t address, uint32_t value)
 }
 
 /**
+  @brief  Perform a protected EL3 32-bit write and report a recovered fault.
+
+  @param  address         Address to write.
+  @param  value           Value to write.
+  @param  fault_seen_out  Optional output flag set when EL3 recovered from a fault.
+  @param  esr_out         Optional output containing ESR_EL3 for a recovered fault.
+
+  @return ACS_STATUS_PASS when the probe ran, ACS_STATUS_ERR on setup failure.
+          A recovered fault is reported separately, just as for protected reads.
+**/
+uint32_t
+val_memory_write32_el3_protected_with_esr(uint64_t address,
+                                          uint32_t value,
+                                          uint32_t *fault_seen_out,
+                                          uint64_t *esr_out)
+{
+  if (address == 0u || (address & (sizeof(uint32_t) - 1u)) != 0u)
+    return ACS_STATUS_ERR;
+
+  val_memory_clear_el3_access_state();
+  shared_data->access_mut = SET;
+  shared_data->arg1 = address;
+  shared_data->num_access = 1u;
+  shared_data->shared_data_access[0].addr = address;
+  shared_data->shared_data_access[0].data = value;
+  /* Select the existing fault-safe STR Wn path in the EL3 ACK handler. */
+  shared_data->shared_data_access[0].access_type = WRITE_DATA_GPF;
+  shared_data->exception_expected = SET;
+
+  if (val_pe_access_mut_el3())
+  {
+    val_memory_clear_el3_access_state();
+    return ACS_STATUS_ERR;
+  }
+
+  if (fault_seen_out != NULL)
+    *fault_seen_out = (shared_data->exception_generated == SET);
+  if (esr_out != NULL)
+    *esr_out = shared_data->esr_value;
+
+  val_memory_clear_el3_access_state();
+  return ACS_STATUS_PASS;
+}
+
+/**
   @brief  Map a physical address with the requested Realm PAS memory type.
 
   @param  phys      Physical address to map.

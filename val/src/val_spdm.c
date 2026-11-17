@@ -2142,21 +2142,52 @@ val_spdm_send_pci_tdisp_lock_interface(
   return ACS_STATUS_SKIP;
 #else
   libspdm_return_t status;
+  pci_tdisp_lock_interface_request_t request;
+  union {
+    pci_tdisp_lock_interface_response_t lock;
+    pci_tdisp_error_response_t error;
+  } response;
+  size_t response_size = sizeof(response);
 
   if ((context == NULL) || (context->spdm_context == NULL) ||
-      (interface_id == NULL) || (param == NULL))
+      (interface_id == NULL) || (param == NULL) || (start_interface_nonce == NULL))
     return ACS_STATUS_ERR;
 
-  status = pci_tdisp_lock_interface(NULL,
-                                    context->spdm_context,
-                                    &session_id,
-                                    interface_id,
-                                    param,
-                                    start_interface_nonce);
+  val_memory_set(&request, sizeof(request), 0);
+  val_memory_set(&response, sizeof(response), 0);
+  val_memory_set(start_interface_nonce, PCI_TDISP_START_INTERFACE_NONCE_SIZE, 0);
+  request.header.version = PCI_TDISP_MESSAGE_VERSION_10;
+  request.header.message_type = PCI_TDISP_LOCK_INTERFACE_REQ;
+  request.header.interface_id.function_id = interface_id->function_id;
+  request.lock_interface_param = *param;
+  status = pci_tdisp_send_receive_data(context->spdm_context, &session_id,
+                                       &request, sizeof(request),
+                                       &response, &response_size);
   if (LIBSPDM_STATUS_IS_ERROR(status)) {
     val_print(ACS_PRINT_ERR, " TDISP LOCK_IF failed 0x%x", status);
     return ACS_STATUS_ERR;
   }
+
+  if (response_size < sizeof(pci_tdisp_header_t))
+    return ACS_STATUS_ERR;
+  if ((response.lock.header.version != request.header.version) ||
+      (response.lock.header.interface_id.function_id != interface_id->function_id))
+    return ACS_STATUS_ERR;
+  if (response.lock.header.message_type == PCI_TDISP_ERROR)
+  {
+    if (response_size < sizeof(pci_tdisp_error_response_t))
+      return ACS_STATUS_ERR;
+    val_print(ACS_PRINT_ERR, " TDISP LOCK_IF rejected: error code 0x%x",
+              response.error.error_code);
+    val_print(ACS_PRINT_ERR, " interface ID 0x%x", interface_id->function_id);
+    return ACS_STATUS_ERR;
+  }
+  if ((response_size != sizeof(response.lock)) ||
+      (response.lock.header.message_type != PCI_TDISP_LOCK_INTERFACE_RSP))
+    return ACS_STATUS_ERR;
+  val_memcpy(start_interface_nonce, response.lock.start_interface_nonce,
+               PCI_TDISP_START_INTERFACE_NONCE_SIZE);
+  val_memory_set(&response, sizeof(response), 0);
 
   val_print(ACS_PRINT_INFO, " TDISP LOCK_IF ok 0x%x", status);
 
