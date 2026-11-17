@@ -60,17 +60,11 @@ typedef struct {
   uint32_t endpoint_index;
   uint32_t endpoint_bdf;
   uint32_t host_index;
-  uint64_t host_decoder_base_orig;
-  uint64_t host_decoder_size_orig;
-  uint32_t host_target_low_orig;
-  uint32_t host_target_high_orig;
-  uint32_t host_decoder_valid;
+  CXL_DECODER_STATE host_decoder;
+  CXL_DECODER_STATE endpoint_decoder;
   /* One DCM location represented in both host and device address spaces. */
   uint64_t dcm_hpa;
   uint64_t dcm_dpa;
-  uint64_t endpoint_decoder_base_orig;
-  uint64_t endpoint_decoder_size_orig;
-  uint32_t endpoint_decoder_valid;
   /* Original RMECDA_CTL1 value restored during cleanup. */
   uint32_t rmecda_ctl1_orig;
   uint32_t rmecda_ctl1_valid;
@@ -100,7 +94,7 @@ init_context(TEST_CONTEXT *context)
 }
 
 static uint32_t
-restore_context_state(const TEST_CONTEXT *context)
+restore_context_state(TEST_CONTEXT *context)
 {
   uint32_t restore_status;
   uint32_t readback;
@@ -133,32 +127,9 @@ restore_context_state(const TEST_CONTEXT *context)
     }
   }
 
-  if ((context->endpoint_decoder_valid != 0u) &&
-      (((context->endpoint_decoder_size_orig == 0u) &&
-        (val_cxl_disable_component_decoder(context->endpoint_index,
-                                           DECODER_SLOT) != ACS_STATUS_PASS)) ||
-       ((context->endpoint_decoder_size_orig != 0u) &&
-        (val_cxl_program_component_decoder(context->endpoint_index,
-                                           DECODER_SLOT,
-                                           context->endpoint_decoder_base_orig,
-                                           context->endpoint_decoder_size_orig)
-         != ACS_STATUS_PASS))))
+  if (val_cxl_restore_decoders(&context->host_decoder,
+                                &context->endpoint_decoder) != ACS_STATUS_PASS)
   {
-    val_print(ACS_PRINT_WARN, " RWWBPM: endpoint decoder restore failed", 0);
-    restore_status = ACS_STATUS_ERR;
-  }
-
-  if ((context->host_decoder_valid != 0u) &&
-      (val_cxl_restore_host_decoder(context->host_index,
-                                    DECODER_SLOT,
-                                    context->host_decoder_base_orig,
-                                    context->host_decoder_size_orig,
-                                    1u,
-                                    context->host_target_low_orig,
-                                    context->host_target_high_orig)
-       != ACS_STATUS_PASS))
-  {
-    val_print(ACS_PRINT_WARN, " RWWBPM: host decoder restore failed", 0);
     restore_status = ACS_STATUS_ERR;
   }
 
@@ -322,32 +293,6 @@ prepare_context(TEST_CONTEXT *context)
       continue;
     }
 
-    if ((val_cxl_get_decoder(candidate.host_index,
-                             DECODER_SLOT,
-                             &candidate.host_decoder_base_orig,
-                             &candidate.host_decoder_size_orig) != 0u) ||
-        (val_cxl_get_host_decoder_target(candidate.host_index,
-                                         DECODER_SLOT,
-                                         &candidate.host_target_low_orig,
-                                         &candidate.host_target_high_orig) != 0u))
-    {
-      val_print(ACS_PRINT_DEBUG, " RWWBPM: failed to save host decoder state", 0);
-      continue;
-    }
-    candidate.host_decoder_valid = 1u;
-
-    if (val_cxl_get_component_decoder(candidate.endpoint_index,
-                                      DECODER_SLOT,
-                                      &candidate.endpoint_decoder_base_orig,
-                                      &candidate.endpoint_decoder_size_orig) != 0u)
-    {
-      val_print(ACS_PRINT_DEBUG,
-                " RWWBPM: failed to save endpoint decoder state",
-                0);
-      continue;
-    }
-    candidate.endpoint_decoder_valid = 1u;
-
     if (val_cxl_enable_mem(endpoint->bdf) != ACS_STATUS_PASS)
     {
       val_print(ACS_PRINT_DEBUG,
@@ -358,26 +303,18 @@ prepare_context(TEST_CONTEXT *context)
       continue;
     }
 
-    if (val_cxl_program_host_decoder_for_root(candidate.root_bdf,
-                                              candidate.host_index,
-                                              DECODER_SLOT,
-                                              window_base,
-                                              window_size) != ACS_STATUS_PASS)
+    /* Save routing and enable endpoint HDM decoding before protecting the TDI. */
+    if ((val_cxl_prepare_decoders(candidate.host_index, candidate.endpoint_index,
+                                   DECODER_SLOT, candidate.root_bdf,
+                                   &candidate.host_decoder,
+                                   &candidate.endpoint_decoder) != ACS_STATUS_PASS) ||
+        (val_cxl_program_saved_decoder(&candidate.host_decoder,
+                                         window_base,
+                                         window_size) != ACS_STATUS_PASS) ||
+        (val_cxl_program_saved_decoder(&candidate.endpoint_decoder,
+                                         window_base,
+                                         window_size) != ACS_STATUS_PASS))
     {
-      val_print(ACS_PRINT_DEBUG, " RWWBPM: failed to program host decoder", 0);
-      if (restore_context_state(&candidate) != ACS_STATUS_PASS)
-        return ACS_STATUS_ERR;
-      continue;
-    }
-
-    if (val_cxl_program_component_decoder(candidate.endpoint_index,
-                                          DECODER_SLOT,
-                                          window_base,
-                                          window_size) != ACS_STATUS_PASS)
-    {
-      val_print(ACS_PRINT_DEBUG,
-                " RWWBPM: failed to program endpoint decoder",
-                0);
       if (restore_context_state(&candidate) != ACS_STATUS_PASS)
         return ACS_STATUS_ERR;
       continue;
@@ -571,8 +508,7 @@ prepare_smmu_mapping(uint32_t endpoint_bdf,
   val_pe_reg_write(VTTBR, pgt_desc->pgt_base);
   if (val_smmu_rlm_map_el3(master, pgt_desc) != 0u)
   {
-    val_rlm_pgt_destroy(pgt_desc);
-    pgt_desc->pgt_base = 0u;
+    (void)val_cda_release_dma_mapping(master, pgt_desc, 1u);
     return ACS_STATUS_ERR;
   }
 
@@ -1300,8 +1236,9 @@ cleanup:
 
   if (pgt_desc.pgt_base != 0u)
     (void)val_add_gpt_entry_el3(pgt_desc.pgt_base, GPT_ANY);
-  if (pgt_created != 0u)
-    val_rlm_pgt_destroy(&pgt_desc);
+  if ((pgt_created != 0u) &&
+      (val_cda_release_dma_mapping(&master, &pgt_desc, 1u) != ACS_STATUS_PASS))
+    result = ACS_STATUS_FAIL;
   if (smmu_enabled != 0u)
     (void)val_smmu_disable(master.smmu_index);
 

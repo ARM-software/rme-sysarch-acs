@@ -185,10 +185,10 @@ val_cxl_root_port_ide_stop_el3(uint32_t rp_bdf,
   shared_data->arg6 = 0;
   UserCallSMC(ARM_ACS_SMC_FID, EL3_CXL_IDE_KM, 0, 0, 0);
   if (val_pe_get_index_mpid(val_pe_get_mpid()) != 0)
-      return shared_data->status_code ? 1 : 0;
+      return shared_data->status_code;
   if (shared_data->status_code != 0) {
     val_print(ACS_PRINT_ERR, shared_data->error_msg, 0);
-    return 1;
+    return shared_data->status_code;
   }
   else {
     val_print(ACS_PRINT_INFO, " EL3: IDE_KM disable successful", 0);

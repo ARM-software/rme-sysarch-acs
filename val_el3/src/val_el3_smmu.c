@@ -1012,6 +1012,8 @@ static uint64_t *smmu_strtab_get_ste_for_sid(smmu_dev_t *smmu, uint32_t sid)
         return &cfg->strtab64[sid * STRTAB_STE_DWORDS];
 
     l1_desc = &cfg->l1_desc[((sid >> STRTAB_SPLIT) * STRTAB_L1_DESC_DWORDS)];
+    if (l1_desc->l2desc64 == NULL)
+        return NULL;
     return &l1_desc->l2desc64[((sid & ((1 << STRTAB_SPLIT) - 1)) * STRTAB_STE_DWORDS)];
 }
 
@@ -1183,16 +1185,18 @@ static int smmu_cdtab_alloc(smmu_master_t *master)
     return 1;
 }
 
-smmu_master_t *smmu_master_at(uint32_t sid)
+static smmu_master_t *smmu_master_at(smmu_dev_t *smmu, uint32_t sid, uint32_t create)
 {
     struct smmu_master_node *node = g_smmu_master_list_head;
 
     while (node != NULL)
     {
-        if (node->master->sid == sid)
+        if (node->master->sid == sid && node->master->smmu == smmu)
             return node->master;
         node = node->next;
     }
+    if (!create)
+        return NULL;
     node = val_el3_memory_alloc(sizeof(struct smmu_master_node), BYTES_PER_DWORD);
     if (node == NULL)
         return NULL;
@@ -1252,7 +1256,7 @@ uint32_t val_el3_smmu_rlm_map(smmu_master_attributes_t master_attr, pgt_descript
         return 1;
     }
 
-    master = smmu_master_at(master_attr.streamid);
+    master = smmu_master_at(smmu, master_attr.streamid, 1u);
     if (master == NULL)
         return 1;
 
@@ -1366,17 +1370,13 @@ uint32_t val_el3_smmu_rlm_map(smmu_master_attributes_t master_attr, pgt_descript
 }
 
 /**
-  @brief Clear stream table entry, free any context descriptor tables and
-         page tables corresponding to given master device
-  @param master_attr - structured data about the master (like streamid, smmu index)
-  @return void
-**/
-/**
- * @brief Unmap a master's stream from the realm page table.
+ * @brief Detach a quiesced Realm stream and release its context tables.
  *
  * @param master_attr  Master attributes (SMMU index, SID/SSID, stage settings).
+ * @return 0 on success (including an already detached stream), 1 on error.
+ *         The caller may free translation tables only after success.
  */
-uint32_t val_el3_smmu_unmap(smmu_master_attributes_t master_attr)
+static uint32_t smmu_unmap(smmu_master_attributes_t master_attr)
 {
     smmu_master_t *master;
     smmu_dev_t *smmu;
@@ -1393,21 +1393,21 @@ uint32_t val_el3_smmu_unmap(smmu_master_attributes_t master_attr)
         return 1;
     }
 
-    master = smmu_master_at(master_attr.streamid);
+    if (master_attr.streamid >= (0x1ull << smmu->sid_bits))
+        return 1;
+
+    if (master_attr.streamid >= (0x1ull << smmu->strtab_sid_bits))
+        return 1;
+
+    master = smmu_master_at(smmu, master_attr.streamid, 0u);
     if (master == NULL)
-        return 1;
+        return 0;
 
-    if (master->smmu != smmu)
-        return 1;
-
-    if (master_attr.streamid >= (0x1ul << master->smmu->sid_bits))
-        return 1;
-
-    if (master_attr.streamid >= (0x1ul << master->smmu->strtab_sid_bits))
-        return 1;
-
+    g_sid = master_attr.streamid;
     strtab = smmu_strtab_get_ste_for_sid(master->smmu, master_attr.streamid);
-    smmu_strtab_write_ste(NULL, strtab, smmu);
+    if (strtab != NULL)
+        smmu_strtab_write_ste(NULL, strtab, smmu);
+    val_el3_mem_barrier();
 
     root_cr0 = val_el3_mmio_read(smmu->base + SMMU_ROOT_CR0);
     status = smmu_reg_write_sync(smmu, root_cr0 & ~0x2ul,
@@ -1420,6 +1420,30 @@ uint32_t val_el3_smmu_unmap(smmu_master_attributes_t master_attr)
         smmu_cdtab_free(master);
         val_el3_memory_set(master, sizeof(smmu_master_t), 0);
     }
+    return status;
+}
+
+uint32_t val_el3_smmu_unmap(smmu_master_attributes_t master_attr)
+{
+    uint32_t status;
+    uint32_t saved_mecid = 0;
+    const uint32_t mec_enabled = val_el3_is_mec_enabled();
+
+    /* SMMU software state, stream/context tables and queues use VAL_GMECID.
+     * The caller may have selected another MECID for its translation tables
+     * (RDRVTK uses 1). Detach in the SMMU context, then restore the caller's
+     * context on every return so it can safely destroy those tables.
+     */
+    if (mec_enabled) {
+        saved_mecid = (uint32_t)val_el3_read_mecid_rl_a_el3();
+        val_el3_write_mecid(VAL_GMECID);
+    }
+
+    status = smmu_unmap(master_attr);
+
+    if (mec_enabled)
+        val_el3_write_mecid(saved_mecid);
+
     return status;
 }
 
@@ -1921,7 +1945,7 @@ uint32_t val_el3_smmu_set_rlm_ste_mecid(smmu_master_attributes_t master_attr, ui
       return 1;
   }
 
-  master = smmu_master_at(master_attr.streamid);
+  master = smmu_master_at(smmu, master_attr.streamid, 1u);
   if (master == NULL)
       return 1;
 

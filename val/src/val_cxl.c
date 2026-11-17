@@ -587,6 +587,9 @@ val_cxl_rp_ide_key_stop(uint32_t rp_bdf, const CXL_IDE_SELECTOR *selector)
     return ACS_STATUS_FAIL;
 
   status = val_cxl_root_port_ide_stop_el3(rp_bdf, selector->stream_id, selector->key_slot);
+  if (status == CXL_IDE_UNSUPPORTED)
+    val_print(ACS_PRINT_ERR, " CXL RP IDE STOP unsupported by platform (BDF 0x%x)",
+              (uint64_t)rp_bdf);
   return status == 0u ? ACS_STATUS_PASS : ACS_STATUS_FAIL;
 }
 
@@ -1610,6 +1613,7 @@ val_cxl_ide_establish_link(uint32_t root_index,
     val_print(ACS_PRINT_DEBUG, " TX truncation delay after setup in flits: %d", tx_delay);
   }
 
+  kp_ack_status = 0xffu; /* No acknowledgement if transport fails. */
   status = val_spdm_send_cxl_ide_km_key_prog(context,
                                              session_id,
                                              (uint8_t)stream_id,
@@ -1626,9 +1630,11 @@ val_cxl_ide_establish_link(uint32_t root_index,
               (uint64_t)status);
     val_print(ACS_PRINT_ERR, " ack 0x%x", (uint64_t)kp_ack_status);
     val_print(ACS_PRINT_ERR, " EP BDF 0x%x", (uint64_t)endpoint_bdf);
-    return (status == ACS_STATUS_PASS) ? ACS_STATUS_FAIL : status;
+    status = (status == ACS_STATUS_PASS) ? ACS_STATUS_FAIL : status;
+    goto cleanup;
   }
 
+  kp_ack_status = 0xffu; /* No acknowledgement if transport fails. */
   status = val_spdm_send_cxl_ide_km_key_prog(context,
                                              session_id,
                                              (uint8_t)stream_id,
@@ -1645,7 +1651,8 @@ val_cxl_ide_establish_link(uint32_t root_index,
               (uint64_t)status);
     val_print(ACS_PRINT_ERR, " ack 0x%x", (uint64_t)kp_ack_status);
     val_print(ACS_PRINT_ERR, " EP BDF 0x%x", (uint64_t)endpoint_bdf);
-    return (status == ACS_STATUS_PASS) ? ACS_STATUS_FAIL : status;
+    status = (status == ACS_STATUS_PASS) ? ACS_STATUS_FAIL : status;
+    goto cleanup;
   }
 
   /* Install RP keys and ready RX before endpoint TX can send IDE.START. */
@@ -1790,6 +1797,8 @@ val_cxl_ide_establish_link(uint32_t root_index,
     goto cleanup;
   }
 
+  val_print(ACS_PRINT_INFO, " CXL IDE established in Containment (RP BDF 0x%x)",
+              (uint64_t)root_port->bdf);
   return ACS_STATUS_PASS;
 
 cleanup:

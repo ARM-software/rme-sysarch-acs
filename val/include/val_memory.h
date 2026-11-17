@@ -44,6 +44,10 @@ void val_memory_free_aligned(void *addr);
 void val_memory_clear_el3_access_state(void);
 uint32_t val_memory_read_el3(uint64_t address, uint32_t *value);
 uint32_t val_memory_write_el3(uint64_t address, uint32_t value);
+uint32_t val_memory_write32_el3_protected_with_esr(uint64_t address,
+                                                   uint32_t value,
+                                                   uint32_t *fault_seen_out,
+                                                   uint64_t *esr_out);
 uint32_t val_memory_map_realm_cacheable_alias(uint64_t phys,
                                                volatile uint64_t **virt_out);
 uint32_t val_memory_map_realm_noncacheable_alias(uint64_t phys,

@@ -36,10 +36,6 @@
 
 #define DECODER_SLOT 0u
 
-#define PCIE_LNKCAP_OFFSET 0x0Cu
-#define PCIE_LNKCAP_PN_SHIFT 24u
-#define PCIE_LNKCAP_PN_MASK 0xFFu
-
 #define RMECDA_CTL1_TDISP_EN_MASK 0x1u
 #define RMECDA_CTL1_LINK_STR_LOCK_MASK (1u << 1)
 
@@ -61,14 +57,8 @@ typedef struct {
   uint64_t window_base;
   uint64_t window_size;
   /* Original decoder programming restored during cleanup. */
-  uint64_t host_decoder_base_orig;
-  uint64_t host_decoder_size_orig;
-  uint64_t endpoint_decoder_base_orig;
-  uint64_t endpoint_decoder_size_orig;
-  /* Original Host Decoder target list restored during cleanup. */
-  uint32_t host_target_low_orig;
-  uint32_t host_target_high_orig;
-  uint32_t host_target_valid;
+  CXL_DECODER_STATE host_decoder;
+  CXL_DECODER_STATE endpoint_decoder;
   /* Original RMECDA_CTL1 value restored during cleanup. */
   uint32_t rmecda_ctl1_orig;
   uint32_t rmecda_ctl1_valid;
@@ -132,43 +122,6 @@ write_from_root(uint64_t address, uint32_t value)
 }
 
 static uint32_t
-program_host_target_list(uint32_t bdf,
-                         uint64_t comp_base,
-                         TEST_CONTEXT *context)
-{
-  uint32_t pcie_cap_offset;
-  uint32_t lnkcap;
-  uint32_t port_id;
-  uint64_t hdm_cap_base;
-
-  if (context == NULL)
-    return ACS_STATUS_ERR;
-
-  if (val_pcie_find_capability(bdf, PCIE_CAP, CID_PCIECS, &pcie_cap_offset) != 0u)
-    return ACS_STATUS_ERR;
-
-  if (val_pcie_read_cfg(bdf, pcie_cap_offset + PCIE_LNKCAP_OFFSET, &lnkcap) != 0u)
-    return ACS_STATUS_ERR;
-
-  port_id = (lnkcap >> PCIE_LNKCAP_PN_SHIFT) & PCIE_LNKCAP_PN_MASK;
-
-  if (val_cxl_find_capability(comp_base, CXL_CAPID_HDM_DECODER, &hdm_cap_base)
-      != ACS_STATUS_PASS)
-    return ACS_STATUS_ERR;
-
-  context->host_target_low_orig =
-    val_mmio_read(hdm_cap_base + CXL_HDM_DECODER_TARGET_LOW(DECODER_SLOT));
-  context->host_target_high_orig =
-    val_mmio_read(hdm_cap_base + CXL_HDM_DECODER_TARGET_HIGH(DECODER_SLOT));
-  context->host_target_valid = 1u;
-
-  val_mmio_write(hdm_cap_base + CXL_HDM_DECODER_TARGET_LOW(DECODER_SLOT), port_id);
-  val_mmio_write(hdm_cap_base + CXL_HDM_DECODER_TARGET_HIGH(DECODER_SLOT), 0u);
-
-  return ACS_STATUS_PASS;
-}
-
-static uint32_t
 restore_rmecda_ctl1(TEST_CONTEXT *context)
 {
   uint32_t readback;
@@ -206,8 +159,6 @@ static uint32_t
 restore_context_state(TEST_CONTEXT *context)
 {
   uint32_t restore_status;
-  uint64_t comp_base;
-  uint64_t hdm_cap_base;
 
   if (context == NULL)
     return ACS_STATUS_ERR;
@@ -217,47 +168,10 @@ restore_context_state(TEST_CONTEXT *context)
 
   restore_status = ACS_STATUS_PASS;
 
-  if ((context->endpoint_index != CXL_COMPONENT_INVALID_INDEX) &&
-      (context->endpoint_decoder_size_orig != 0u) &&
-      (val_cxl_program_component_decoder(context->endpoint_index,
-                                         DECODER_SLOT,
-                                         context->endpoint_decoder_base_orig,
-                                         context->endpoint_decoder_size_orig)
-       != ACS_STATUS_PASS))
+  if (val_cxl_restore_decoders(&context->host_decoder,
+                                &context->endpoint_decoder) != ACS_STATUS_PASS)
   {
     restore_status = ACS_STATUS_ERR;
-  }
-
-  /* Restore the target list while the host decoder is uncommitted. */
-  if (val_cxl_restore_host_decoder(context->host_index,
-                                    DECODER_SLOT,
-                                    context->host_decoder_base_orig,
-                                    context->host_decoder_size_orig,
-                                    context->host_target_valid,
-                                    context->host_target_low_orig,
-                                    context->host_target_high_orig) != ACS_STATUS_PASS)
-  {
-    restore_status = ACS_STATUS_ERR;
-  }
-
-  /* An originally empty host window still has a saved target list. */
-  if ((context->host_decoder_size_orig == 0u) && (context->host_target_valid != 0u))
-  {
-    comp_base = val_cxl_get_info(CXL_INFO_COMPONENT_BASE, context->host_index);
-    if ((comp_base == 0u) ||
-        (val_cxl_find_capability(comp_base, CXL_CAPID_HDM_DECODER, &hdm_cap_base)
-         != ACS_STATUS_PASS))
-      return ACS_STATUS_ERR;
-
-    val_mmio_write(hdm_cap_base + CXL_HDM_DECODER_TARGET_LOW(DECODER_SLOT),
-                   context->host_target_low_orig);
-    val_mmio_write(hdm_cap_base + CXL_HDM_DECODER_TARGET_HIGH(DECODER_SLOT),
-                   context->host_target_high_orig);
-    if ((val_mmio_read(hdm_cap_base + CXL_HDM_DECODER_TARGET_LOW(DECODER_SLOT)) !=
-         context->host_target_low_orig) ||
-        (val_mmio_read(hdm_cap_base + CXL_HDM_DECODER_TARGET_HIGH(DECODER_SLOT)) !=
-         context->host_target_high_orig))
-      restore_status = ACS_STATUS_ERR;
   }
 
   return restore_status;
@@ -662,24 +576,6 @@ prepare_context(TEST_CONTEXT *context)
       continue;
     }
 
-    if (val_cxl_get_decoder(candidate.host_index,
-                            DECODER_SLOT,
-                            &candidate.host_decoder_base_orig,
-                            &candidate.host_decoder_size_orig) != 0u)
-    {
-      candidate.host_decoder_base_orig = 0u;
-      candidate.host_decoder_size_orig = 0u;
-    }
-
-    if (val_cxl_get_component_decoder(candidate.endpoint_index,
-                                      DECODER_SLOT,
-                                      &candidate.endpoint_decoder_base_orig,
-                                      &candidate.endpoint_decoder_size_orig) != 0u)
-    {
-      candidate.endpoint_decoder_base_orig = 0u;
-      candidate.endpoint_decoder_size_orig = 0u;
-    }
-
     if (val_cxl_enable_mem(endpoint->bdf) != ACS_STATUS_PASS)
     {
       if (restore_context_state(&candidate) != ACS_STATUS_PASS)
@@ -687,28 +583,17 @@ prepare_context(TEST_CONTEXT *context)
       continue;
     }
 
-    if (program_host_target_list(root_port->bdf, host_comp_base, &candidate)
-        != ACS_STATUS_PASS)
-    {
-      if (restore_context_state(&candidate) != ACS_STATUS_PASS)
-        return ACS_STATUS_ERR;
-      continue;
-    }
-
-    if (val_cxl_program_host_decoder(candidate.host_index,
-                                     DECODER_SLOT,
-                                     candidate.window_base,
-                                     candidate.window_size) != ACS_STATUS_PASS)
-    {
-      if (restore_context_state(&candidate) != ACS_STATUS_PASS)
-        return ACS_STATUS_ERR;
-      continue;
-    }
-
-    if (val_cxl_program_component_decoder(candidate.endpoint_index,
-                                          DECODER_SLOT,
-                                          candidate.window_base,
-                                          candidate.window_size) != ACS_STATUS_PASS)
+    /* Save routing and enable endpoint HDM decoding before protecting the TDI. */
+    if ((val_cxl_prepare_decoders(candidate.host_index, candidate.endpoint_index,
+                                   DECODER_SLOT, candidate.root_bdf,
+                                   &candidate.host_decoder,
+                                   &candidate.endpoint_decoder) != ACS_STATUS_PASS) ||
+        (val_cxl_program_saved_decoder(&candidate.host_decoder,
+                                         candidate.window_base,
+                                         candidate.window_size) != ACS_STATUS_PASS) ||
+        (val_cxl_program_saved_decoder(&candidate.endpoint_decoder,
+                                         candidate.window_base,
+                                         candidate.window_size) != ACS_STATUS_PASS))
     {
       if (restore_context_state(&candidate) != ACS_STATUS_PASS)
         return ACS_STATUS_ERR;

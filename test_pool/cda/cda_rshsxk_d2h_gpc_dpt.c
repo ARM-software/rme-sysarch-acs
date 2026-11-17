@@ -877,10 +877,12 @@ cleanup:
   if (realm_pgt.pgt_base != 0u)
     (void)val_add_gpt_entry_el3(realm_pgt.pgt_base, GPT_ANY);
 
-  if (realm_pgt.pgt_base != 0u)
-    val_rlm_pgt_destroy(&realm_pgt);
-  if (ns_pgt.pgt_base != 0u)
-    val_pgt_destroy(ns_pgt);
+  if ((realm_pgt.pgt_base != 0u) &&
+      (val_cda_release_dma_mapping(&master, &realm_pgt, 1u) != ACS_STATUS_PASS))
+    result = ACS_STATUS_FAIL;
+  if ((ns_pgt.pgt_base != 0u) &&
+      (val_cda_release_dma_mapping(&master, &ns_pgt, 0u) != ACS_STATUS_PASS))
+    result = ACS_STATUS_FAIL;
   if (master.smmu_index != ACS_INVALID_INDEX)
     (void)val_smmu_disable(master.smmu_index);
 

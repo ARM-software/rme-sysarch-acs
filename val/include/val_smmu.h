@@ -105,7 +105,7 @@ val_smmu_map(smmu_master_attributes_t master,
              pgt_descriptor_t pgt_desc
              );
 
-void
+uint32_t
 val_smmu_unmap(smmu_master_attributes_t master);
 
 uint32_t

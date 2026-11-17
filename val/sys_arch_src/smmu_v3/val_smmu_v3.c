@@ -146,7 +146,7 @@ static int smmu_cmdq_issue_cmd(smmu_dev_t *smmu,
     return smmu_cmdq_write_cmd(smmu, cmd);
 }
 
-static void smmu_cmdq_poll_until_consumed(smmu_dev_t *smmu)
+static int smmu_cmdq_poll_until_consumed(smmu_dev_t *smmu)
 {
     uint32_t timeout = SMMU_CMDQ_POLL_TIMEOUT;
     smmu_cmd_queue_t *cmdq = &smmu->cmdq;
@@ -175,7 +175,9 @@ static void smmu_cmdq_poll_until_consumed(smmu_dev_t *smmu)
             " gerror   = 0x%08x", val_mmio_read(smmu->base + SMMU_GERROR_OFFSET));
         val_print(ACS_PRINT_ERR,
             " gerrorn  = 0x%08x", val_mmio_read(smmu->base + SMMU_GERRORN_OFFSET));
+        return -1;
     }
+    return 0;
 }
 
 static void smmu_strtab_write_ste(smmu_master_t *master, uint64_t *ste)
@@ -391,6 +393,13 @@ static void smmu_free_strtab(smmu_dev_t *smmu)
 }
 
 /* Stream table manipulation functions */
+static int smmu_sid_in_range(const smmu_dev_t *smmu, uint32_t sid)
+{
+    return smmu != NULL && smmu->sid_bits <= 32u && smmu->strtab_sid_bits <= 32u &&
+           (uint64_t)sid < (1ull << smmu->sid_bits) &&
+           (uint64_t)sid < (1ull << smmu->strtab_sid_bits);
+}
+
 static void
 smmu_strtab_write_level1_desc(uint64_t *dst, smmu_strtab_l1_desc_t *desc)
 {
@@ -406,11 +415,21 @@ static int smmu_strtab_init_level2(smmu_dev_t *smmu, uint32_t sid)
     uint64_t size, *ste;
     void *strtab;
     int i;
-    smmu_strtab_config_t *cfg = &smmu->strtab_cfg;
-    smmu_strtab_l1_desc_t *desc = &cfg->l1_desc[sid >> STRTAB_SPLIT];
+    smmu_strtab_config_t *cfg;
+    smmu_strtab_l1_desc_t *desc;
+
+    if (!smmu_sid_in_range(smmu, sid) || !smmu->supported.st_level_2lvl)
+        return 0;
+
+    cfg = &smmu->strtab_cfg;
+    if (cfg->strtab64 == NULL || cfg->l1_desc == NULL ||
+        (sid >> STRTAB_SPLIT) >= cfg->l1_ent_count)
+        return 0;
+
+    desc = &cfg->l1_desc[sid >> STRTAB_SPLIT];
 
     if (desc->l2ptr)
-        return 1;
+        return desc->l2desc64 != NULL;
 
     size = (1 << STRTAB_SPLIT) * STRTAB_STE_DWORDS * BYTES_PER_DWORD;
     strtab = &cfg->strtab64[(sid >> STRTAB_SPLIT) * STRTAB_L1_DESC_DWORDS];
@@ -575,14 +594,14 @@ static int smmu_dev_disable(smmu_dev_t *smmu)
     return ret;
 }
 
-static void smmu_tlbi_cfgi(smmu_dev_t *smmu)
+static int smmu_tlbi_cfgi(smmu_dev_t *smmu)
 {
     /* Invalidate any cached configuration */
     smmu_trace_step(smmu, "tlbi: issue CFGI_ALL\n");
     if (smmu_cmdq_issue_cmd(smmu, CMDQ_OP_CFGI_ALL))
     {
         smmu_trace_step(smmu, "tlbi: CFGI_ALL issue failed\n");
-        return;
+        return -1;
     }
     if (smmu->supported.hyp)
     {
@@ -590,24 +609,24 @@ static void smmu_tlbi_cfgi(smmu_dev_t *smmu)
         if (smmu_cmdq_issue_cmd(smmu, CMDQ_OP_TLBI_EL2_ALL))
         {
             smmu_trace_step(smmu, "tlbi: TLBI_EL2_ALL issue failed\n");
-            return;
+            return -1;
         }
     }
     smmu_trace_step(smmu, "tlbi: issue TLBI_NSNH_ALL\n");
     if (smmu_cmdq_issue_cmd(smmu, CMDQ_OP_TLBI_NSNH_ALL))
     {
         smmu_trace_step(smmu, "tlbi: TLBI_NSNH_ALL issue failed\n");
-        return;
+        return -1;
     }
     smmu_trace_step(smmu, "tlbi: issue CMD_SYNC\n");
     if (smmu_cmdq_issue_cmd(smmu, CMDQ_OP_CMD_SYNC))
     {
         smmu_trace_step(smmu, "tlbi: CMD_SYNC issue failed\n");
-        return;
+        return -1;
     }
 
     smmu_trace_step(smmu, "tlbi: poll until consumed\n");
-    smmu_cmdq_poll_until_consumed(smmu);
+    return smmu_cmdq_poll_until_consumed(smmu);
 }
 
 static int smmu_reset(smmu_dev_t *smmu)
@@ -877,13 +896,28 @@ static uint32_t smmu_probe(smmu_dev_t *smmu)
 
 static uint64_t *smmu_strtab_get_ste_for_sid(smmu_dev_t *smmu, uint32_t sid)
 {
-    smmu_strtab_config_t *cfg = &smmu->strtab_cfg;
+    smmu_strtab_config_t *cfg;
     smmu_strtab_l1_desc_t *l1_desc;
 
-    if (!smmu->supported.st_level_2lvl)
-        return &cfg->strtab64[sid * STRTAB_STE_DWORDS];
+    if (!smmu_sid_in_range(smmu, sid))
+        return NULL;
 
-    l1_desc = &cfg->l1_desc[((sid >> STRTAB_SPLIT) * STRTAB_L1_DESC_DWORDS)];
+    cfg = &smmu->strtab_cfg;
+    if (cfg->strtab64 == NULL)
+        return NULL;
+
+    if (!smmu->supported.st_level_2lvl) {
+        if (sid >= cfg->l1_ent_count)
+            return NULL;
+        return &cfg->strtab64[(uint64_t)sid * STRTAB_STE_DWORDS];
+    }
+
+    if (cfg->l1_desc == NULL || (sid >> STRTAB_SPLIT) >= cfg->l1_ent_count)
+        return NULL;
+
+    l1_desc = &cfg->l1_desc[sid >> STRTAB_SPLIT];
+    if (l1_desc->l2desc64 == NULL)
+        return NULL;
     return &l1_desc->l2desc64[((sid & ((1 << STRTAB_SPLIT) - 1)) * STRTAB_STE_DWORDS)];
 }
 
@@ -999,19 +1033,13 @@ static int smmu_cdtab_write_ctx_desc(smmu_master_t *master,
 
 static void smmu_cdtab_free(smmu_master_t *master)
 {
-    uint64_t max_contexts;
     uint32_t i;
-    uint32_t num_l1_ents;
     smmu_stage1_config_t *cfg = &master->stage1_config;
     smmu_cdtab_config_t *cdcfg = &cfg->cdcfg;
 
-    max_contexts = 1 << cfg->s1cdmax;
-
-    if (master->smmu->supported.cd2l &&
-        max_contexts > CDTAB_L2_ENTRY_COUNT)
+    if (cdcfg->l1_desc != NULL)
     {
-        num_l1_ents = (max_contexts + CDTAB_L2_ENTRY_COUNT - 1)/CDTAB_L2_ENTRY_COUNT;
-        for (i = 0; i < num_l1_ents; i++)
+        for (i = 0; i < cdcfg->l1_ent_count; i++)
         {
             if (cdcfg->l1_desc[i].l2ptr != NULL)
                 val_memory_free(cdcfg->l1_desc[i].l2ptr);
@@ -1069,16 +1097,18 @@ static int smmu_cdtab_alloc(smmu_master_t *master)
     return 1;
 }
 
-smmu_master_t *smmu_master_at(uint32_t sid)
+static smmu_master_t *smmu_master_at(smmu_dev_t *smmu, uint32_t sid, uint32_t create)
 {
     struct smmu_master_node *node = g_smmu_master_list_head;
 
     while (node != NULL)
     {
-        if (node->master->sid == sid)
+        if (node->master->sid == sid && node->master->smmu == smmu)
             return node->master;
         node = node->next;
     }
+    if (!create)
+        return NULL;
     node = val_memory_alloc(sizeof(struct smmu_master_node));
     if (node == NULL)
         return NULL;
@@ -1094,6 +1124,27 @@ smmu_master_t *smmu_master_at(uint32_t sid)
     g_smmu_master_list_head = node;
 
     return node->master;
+}
+
+/* Only discard a new master before its STE has been published to the SMMU. */
+static void smmu_master_discard(smmu_master_t *master)
+{
+    struct smmu_master_node **link = &g_smmu_master_list_head;
+    struct smmu_master_node *node;
+
+    while (*link != NULL)
+    {
+        node = *link;
+        if (node->master == master)
+        {
+            *link = node->next;
+            smmu_cdtab_free(master);
+            val_memory_free(master);
+            val_memory_free(node);
+            return;
+        }
+        link = &node->next;
+    }
 }
 
 /**
@@ -1113,6 +1164,7 @@ uint32_t val_smmu_map(smmu_master_attributes_t master_attr, pgt_descriptor_t pgt
     smmu_master_t *master;
     smmu_dev_t *smmu;
     uint64_t *ste;
+    uint32_t new_master = 0;
 
     if (g_smmu == NULL)
         return 1;
@@ -1130,12 +1182,35 @@ uint32_t val_smmu_map(smmu_master_attributes_t master_attr, pgt_descriptor_t pgt
         return 1;
     }
 
-    master = smmu_master_at(master_attr.streamid);
-    if (master == NULL)
+    if (!smmu_sid_in_range(smmu, master_attr.streamid))
+    {
+        val_print(ACS_PRINT_ERR, " SMMU SID %u outside supported stream table range     ",
+                  master_attr.streamid);
+        return 1;
+    }
+
+    if (master_attr.stage2 ? !smmu->supported.s2p : !smmu->supported.s1p)
         return 1;
 
-    if (master->smmu == NULL)
+    if (smmu->supported.st_level_2lvl) {
+        if (!smmu_strtab_init_level2(smmu, master_attr.streamid))
+        {
+            val_print(ACS_PRINT_ERR, " SMMU L2 stream table init failed     ", 0);
+            return 1;
+        }
+    }
+
+    ste = smmu_strtab_get_ste_for_sid(smmu, master_attr.streamid);
+    if (ste == NULL)
+        return 1;
+
+    master = smmu_master_at(smmu, master_attr.streamid, 0u);
+    if (master == NULL)
     {
+        master = smmu_master_at(smmu, master_attr.streamid, 1u);
+        if (master == NULL)
+            return 1;
+        new_master = 1;
         master->smmu = smmu;
         master->sid = master_attr.streamid;
         master->ssid_bits = master_attr.ssid_bits;
@@ -1146,38 +1221,12 @@ uint32_t val_smmu_map(smmu_master_attributes_t master_attr, pgt_descriptor_t pgt
      */
     if (master_attr.stage2)
     {
-        if (!smmu->supported.s2p)
-            return 1;
         master->stage = SMMU_STAGE_S2;
     }
     else
     {
-        if (!smmu->supported.s1p)
-            return 1;
         master->stage = SMMU_STAGE_S1;
         master->ssid = master_attr.substreamid;
-    }
-
-    if (master_attr.streamid >= (0x1ul << smmu->sid_bits))
-    {
-        val_print(ACS_PRINT_ERR, " val_smmu_map: sid %d unsupported by SMMU       ",
-                  master_attr.streamid);
-        return 1;
-    }
-
-    if (master_attr.streamid >= (0x1ul << smmu->strtab_sid_bits))
-    {
-        val_print(ACS_PRINT_ERR, " val_smmu_map: sid %d outside configured stream table       ",
-                  master_attr.streamid);
-        return 1;
-    }
-
-    if (smmu->supported.st_level_2lvl) {
-        if (!smmu_strtab_init_level2(smmu, master->sid))
-        {
-            val_print(ACS_PRINT_ERR, " val_smmu_map: l2 stream table init failed     ", 0);
-            return 1;
-        }
     }
 
     if (master->stage == SMMU_STAGE_S2)
@@ -1200,7 +1249,7 @@ uint32_t val_smmu_map(smmu_master_attributes_t master_attr, pgt_descriptor_t pgt
         cfg->s1cdmax = master->ssid_bits;
         if (cfg->cdcfg.cdtab_ptr == NULL) {
             if (!smmu_cdtab_alloc(master))
-                return 1;
+                goto err_master;
         }
 
         cfg->cd.asid = 0;
@@ -1216,48 +1265,54 @@ uint32_t val_smmu_map(smmu_master_attributes_t master_attr, pgt_descriptor_t pgt
         cfg->cd.mair  = pgt_desc.mair;
 
        if (!smmu_cdtab_write_ctx_desc(master, master->ssid, &cfg->cd))
-            return 1;
+            goto err_master;
     }
 
-    ste = smmu_strtab_get_ste_for_sid(smmu, master->sid);
     smmu_strtab_write_ste(master, ste);
     dump_strtab(ste);
 
-    smmu_tlbi_cfgi(smmu);
+    return smmu_tlbi_cfgi(smmu) ? 1u : 0u;
 
-    return 0;
+err_master:
+    if (new_master)
+        smmu_master_discard(master);
+    return 1;
 }
 
 /**
-  @brief Clear stream table entry, free any context descriptor tables and
-         page tables corresponding to given master device
-  @param master_attr - structured data about the master (like streamid, smmu index)
-  @return void
+  @brief Detach a quiesced stream and release context tables after invalidation.
+         The caller owns translation tables and may free them only on success.
+  @return 0 on success (including an already detached stream), 1 on error.
 **/
-void val_smmu_unmap(smmu_master_attributes_t master_attr)
+uint32_t val_smmu_unmap(smmu_master_attributes_t master_attr)
 {
     smmu_master_t *master;
+    smmu_dev_t *smmu;
     uint64_t *strtab;
 
-    master = smmu_master_at(master_attr.streamid);
+    if (g_smmu == NULL || master_attr.smmu_index >= g_num_smmus)
+        return 1;
+    smmu = &g_smmu[master_attr.smmu_index];
+    if (smmu->base == 0 || !smmu_sid_in_range(smmu, master_attr.streamid))
+        return 1;
+
+    /* A failed setup may never have attached this stream. Do not allocate here. */
+    master = smmu_master_at(smmu, master_attr.streamid, 0u);
     if (master == NULL)
-        return;
+        return 0;
 
-    if (master->smmu == NULL)
-        return;
-
-    if (master_attr.streamid >= (0x1ul << master->smmu->sid_bits))
-        return;
-
-    if (master_attr.streamid >= (0x1ul << master->smmu->strtab_sid_bits))
-        return;
-
-    strtab = smmu_strtab_get_ste_for_sid(master->smmu, master_attr.streamid);
+    strtab = smmu_strtab_get_ste_for_sid(smmu, master_attr.streamid);
+    if (strtab == NULL)
+        return 1;
     smmu_strtab_write_ste(NULL, strtab);
 
+    /* Publish the abort STE, retire walkers, then release their backing memory. */
+    ArmExecuteMemoryBarrier();
+    if (smmu_tlbi_cfgi(smmu))
+        return 1;
     smmu_cdtab_free(master);
-    smmu_tlbi_cfgi(master->smmu);
     val_memory_set(master, sizeof(smmu_master_t), 0);
+    return 0;
 }
 
 uint32_t smmu_init(smmu_dev_t *smmu)

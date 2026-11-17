@@ -292,8 +292,7 @@ configure_realm_smmu(uint32_t endpoint_bdf,
 setup_error_with_pgt:
   (void)val_smmu_disable(smmu_index);
   (void)val_rlm_configure_mecid(RDRVTK_ALLOWED_MECID);
-  val_rlm_pgt_destroy(pgt_desc);
-  pgt_desc->pgt_base = 0u;
+  (void)val_cda_release_dma_mapping(master, pgt_desc, 1u);
   (void)val_rlm_configure_mecid(VAL_GMECID);
   master->smmu_index = ACS_INVALID_INDEX;
   return ACS_STATUS_ERR;
@@ -1212,9 +1211,8 @@ cleanup:
     else
     {
       pe_mecid_selected = 1u;
-      if (val_rlm_pgt_destroy(&pgt_desc) != 0u)
+      if (val_cda_release_dma_mapping(&master, &pgt_desc, 1u) != ACS_STATUS_PASS)
         result = ACS_STATUS_FAIL;
-      pgt_desc.pgt_base = 0u;
     }
 
     if (val_rlm_configure_mecid(VAL_GMECID) != 0u)

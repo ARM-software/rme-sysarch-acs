@@ -180,7 +180,7 @@ configure_smmu_identity_map(uint32_t endpoint_bdf,
 
   if (val_smmu_map(*master_out, pgt_desc))
   {
-    val_pgt_destroy(pgt_desc);
+    (void)val_cda_release_dma_mapping(master_out, &pgt_desc, 0u);
     (void)val_smmu_disable(smmu_index);
     master_out->smmu_index = ACS_INVALID_INDEX;
     return ACS_STATUS_ERR;
@@ -523,8 +523,9 @@ cleanup:
   if (restore_rmecda_registers(&context) != ACS_STATUS_PASS)
     result = ACS_STATUS_FAIL;
 
-  if (pgt_created != 0u)
-    val_pgt_destroy(pgt_desc);
+  if ((pgt_created != 0u) &&
+      (val_cda_release_dma_mapping(&master, &pgt_desc, 0u) != ACS_STATUS_PASS))
+    result = ACS_STATUS_FAIL;
 
   if (smmu_active != 0u)
     (void)val_smmu_disable(master.smmu_index);

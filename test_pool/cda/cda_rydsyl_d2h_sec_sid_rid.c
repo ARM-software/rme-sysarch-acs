@@ -563,91 +563,9 @@ establish_tdisp_run(uint32_t endpoint_bdf,
                     uint32_t *session_id_out)
 {
   pci_tdisp_interface_id_t interface_id;
-  pci_tdisp_requester_capabilities_t req_caps;
-  pci_tdisp_responder_capabilities_t rsp_caps;
-  pci_tdisp_lock_interface_param_t lock_param;
-  uint8_t nonce[PCI_TDISP_START_INTERFACE_NONCE_SIZE];
-  uint32_t session_id;
-  uint32_t status;
-  uint8_t tdi_state;
 
-  if ((spdm_ctx == NULL) || (session_id_out == NULL))
-    return ACS_STATUS_ERR;
-
-  *session_id_out = 0u;
-
-  interface_id.function_id = (uint32_t)PCIE_CREATE_BDF_PACKED(endpoint_bdf);
-  interface_id.reserved = 0ull;
-
-  val_memory_set(spdm_ctx, sizeof(*spdm_ctx), 0);
-  val_memory_set(&req_caps, sizeof(req_caps), 0);
-  val_memory_set(&rsp_caps, sizeof(rsp_caps), 0);
-  val_memory_set(&lock_param, sizeof(lock_param), 0);
-  val_memory_set(nonce, sizeof(nonce), 0);
-
-  status = val_spdm_session_open(endpoint_bdf, spdm_ctx, &session_id);
-  if (status != ACS_STATUS_PASS)
-    return status;
-
-  status = val_spdm_send_pci_tdisp_get_version(spdm_ctx, session_id, &interface_id);
-  if (status != ACS_STATUS_PASS)
-    goto close_session;
-
-  status = val_spdm_send_pci_tdisp_get_capabilities(spdm_ctx,
-                                                    session_id,
-                                                    &interface_id,
-                                                    &req_caps,
-                                                    &rsp_caps);
-  if (status != ACS_STATUS_PASS)
-    goto close_session;
-
-  lock_param.flags = 0u;
-  lock_param.default_stream_id = 0u;
-  lock_param.reserved = 0u;
-  lock_param.mmio_reporting_offset = 0ull;
-  lock_param.bind_p2p_address_mask = 0ull;
-
-  status = val_spdm_send_pci_tdisp_lock_interface(spdm_ctx,
-                                                  session_id,
-                                                  &interface_id,
-                                                  &lock_param,
-                                                  nonce);
-  if (status != ACS_STATUS_PASS)
-    goto close_session;
-
-  status = get_tdisp_interface_state(endpoint_bdf, spdm_ctx, session_id, &tdi_state);
-  if (status != ACS_STATUS_PASS)
-    goto close_session;
-
-  if (tdi_state != PCI_TDISP_INTERFACE_STATE_CONFIG_LOCKED)
-  {
-    status = ACS_STATUS_FAIL;
-    goto close_session;
-  }
-
-  status = val_spdm_send_pci_tdisp_start_interface(spdm_ctx,
-                                                   session_id,
-                                                   &interface_id,
-                                                   nonce);
-  if (status != ACS_STATUS_PASS)
-    goto close_session;
-
-  status = get_tdisp_interface_state(endpoint_bdf, spdm_ctx, session_id, &tdi_state);
-  if (status != ACS_STATUS_PASS)
-    goto close_session;
-
-  if (tdi_state != PCI_TDISP_INTERFACE_STATE_RUN)
-  {
-    status = ACS_STATUS_FAIL;
-    goto close_session;
-  }
-
-  *session_id_out = session_id;
-  return ACS_STATUS_PASS;
-
-close_session:
-  (void)val_spdm_session_close(spdm_ctx, session_id);
-  return status;
+  return val_tdisp_establish_run(endpoint_bdf, spdm_ctx,
+                                 session_id_out, &interface_id);
 }
 
 static uint32_t
@@ -1010,12 +928,14 @@ cleanup:
 
   if (smmu_rlm_mapped != 0u)
     smmu_rlm_mapped = 0u;
-  if (pgt_rlm_created != 0u)
-    val_rlm_pgt_destroy(&pgt_desc_rlm);
+  if ((pgt_rlm_created != 0u) &&
+      (val_cda_release_dma_mapping(&master, &pgt_desc_rlm, 1u) != ACS_STATUS_PASS))
+    result = ACS_STATUS_FAIL;
   if (smmu_ns_mapped != 0u)
     smmu_ns_mapped = 0u;
-  if (pgt_ns_created != 0u)
-    val_pgt_destroy(pgt_desc_ns);
+  if ((pgt_ns_created != 0u) &&
+      (val_cda_release_dma_mapping(&master, &pgt_desc_ns, 0u) != ACS_STATUS_PASS))
+    result = ACS_STATUS_FAIL;
   if (master.smmu_index != ACS_INVALID_INDEX)
     val_smmu_disable(master.smmu_index);
 
@@ -1302,12 +1222,14 @@ cleanup:
 
   if (smmu_rlm_mapped != 0u)
     smmu_rlm_mapped = 0u;
-  if (pgt_rlm_created != 0u)
-    val_rlm_pgt_destroy(&pgt_desc_rlm);
+  if ((pgt_rlm_created != 0u) &&
+      (val_cda_release_dma_mapping(&master, &pgt_desc_rlm, 1u) != ACS_STATUS_PASS))
+    result = ACS_STATUS_FAIL;
   if (smmu_ns_mapped != 0u)
     smmu_ns_mapped = 0u;
-  if (pgt_ns_created != 0u)
-    val_pgt_destroy(pgt_desc_ns);
+  if ((pgt_ns_created != 0u) &&
+      (val_cda_release_dma_mapping(&master, &pgt_desc_ns, 0u) != ACS_STATUS_PASS))
+    result = ACS_STATUS_FAIL;
   if (master.smmu_index != ACS_INVALID_INDEX)
     val_smmu_disable(master.smmu_index);
 
@@ -1439,6 +1361,16 @@ cleanup:
 
   if (session_active != 0u)
   {
+    uint8_t state;
+    if ((get_tdisp_interface_state(context->endpoint_bdf, &spdm_ctx, session_id,
+                                   &state) != ACS_STATUS_PASS) ||
+        ((state != PCI_TDISP_INTERFACE_STATE_CONFIG_UNLOCKED) &&
+         (stop_tdisp_interface(context->endpoint_bdf, &spdm_ctx, session_id) !=
+          ACS_STATUS_PASS)))
+    {
+      val_print(ACS_PRINT_ERR, " RYDSYL: TDISP cleanup failed", 0);
+      result = ACS_STATUS_FAIL;
+    }
     if (val_spdm_session_close(&spdm_ctx, session_id) != ACS_STATUS_PASS)
     {
       val_print(ACS_PRINT_ERR, " RYDSYL: SPDM session close failed", 0);
