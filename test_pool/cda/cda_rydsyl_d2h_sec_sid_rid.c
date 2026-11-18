@@ -611,8 +611,8 @@ run_realm_dma_round(uint32_t endpoint_bdf,
 
   /*
    * Load device memory from the source buffer first, then issue the D2H DMA
-   * into the destination buffer.  The final compare is the observable result:
-   * match means the host accepted the D2H request, mismatch means it did not.
+   * into the destination buffer. Check DMA completion before using the final
+   * compare to assess whether the host accepted the D2H request.
    */
   if (load_device != 0u)
   {
@@ -624,6 +624,12 @@ run_realm_dma_round(uint32_t endpoint_bdf,
       return ACS_STATUS_ERR;
 
     status = val_exerciser_ops_by_bdf(START_DMA, EDMA_TO_DEVICE, endpoint_bdf);
+    if (!val_exerciser_dma_status_valid(status))
+    {
+      val_print(ACS_PRINT_ERR, " RYDSYL: H2D DMA unusable status 0x%x", status);
+      return ACS_STATUS_ERR;
+    }
+
     if ((expect_success != 0u) && (status != 0u))
       return ACS_STATUS_FAIL;
   }
@@ -636,6 +642,12 @@ run_realm_dma_round(uint32_t endpoint_bdf,
     return ACS_STATUS_ERR;
 
   status = val_exerciser_ops_by_bdf(START_DMA, EDMA_FROM_DEVICE, endpoint_bdf);
+  if (!val_exerciser_dma_status_valid(status))
+  {
+    val_print(ACS_PRINT_ERR, " RYDSYL: D2H DMA unusable status 0x%x", status);
+    return ACS_STATUS_ERR;
+  }
+
   if ((expect_success != 0u) && (status != 0u))
     return ACS_STATUS_FAIL;
 

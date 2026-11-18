@@ -402,7 +402,13 @@ start_dma(uint32_t endpoint_bdf,
   status = val_exerciser_ops_by_bdf(START_DMA, direction, endpoint_bdf);
   val_print(ACS_PRINT_DEBUG, " RSHSXK: DMA direction %u", (uint64_t)direction);
   val_print(ACS_PRINT_DEBUG, " RSHSXK: DMA status 0x%x", (uint64_t)status);
-  return (status == 0u) ? ACS_STATUS_PASS : ACS_STATUS_FAIL;
+  if (!val_exerciser_dma_status_valid(status))
+  {
+    val_print(ACS_PRINT_ERR, " RSHSXK: DMA unusable status 0x%x", status);
+    return ACS_STATUS_ERR;
+  }
+
+  return (status == EXERCISER_DMA_SUCCESS) ? ACS_STATUS_PASS : ACS_STATUS_FAIL;
 }
 
 static uint32_t
@@ -761,10 +767,12 @@ exercise_rule(const RSHSXK_DEVICE_CONTEXT *device)
                                 source_pa,
                                 page_size,
                                 EDMA_TO_DEVICE);
-  dma_status = start_dma(device->endpoint_bdf,
-                         destination_pa,
-                         page_size,
-                         EDMA_FROM_DEVICE);
+  dma_status = source_dma_status;
+  if (source_dma_status == ACS_STATUS_PASS)
+    dma_status = start_dma(device->endpoint_bdf,
+                           destination_pa,
+                           page_size,
+                           EDMA_FROM_DEVICE);
 
   /* EL3 compares the buffers only after restoring their Realm GPT ownership. */
   if (val_add_gpt_entry_el3(source_pa, GPT_REALM) != 0u ||

@@ -233,7 +233,7 @@ run_d2h_dma_check(uint32_t endpoint_bdf,
     if (status != 0u)
     {
       val_print(ACS_PRINT_ERR, " RDMSPT: H2D DMA status 0x%x", status);
-      return ACS_STATUS_FAIL;
+      return val_exerciser_dma_status_valid(status) ? ACS_STATUS_FAIL : ACS_STATUS_ERR;
     }
   }
   else
@@ -255,6 +255,12 @@ run_d2h_dma_check(uint32_t endpoint_bdf,
     return ACS_STATUS_ERR;
 
   status = val_exerciser_ops_by_bdf(START_DMA, EDMA_FROM_DEVICE, endpoint_bdf);
+  if (!val_exerciser_dma_status_valid(status))
+  {
+    val_print(ACS_PRINT_ERR, " RDMSPT: D2H DMA unusable status 0x%x", status);
+    return ACS_STATUS_ERR;
+  }
+
   if ((expect_match != 0u) && (status != 0u))
     return ACS_STATUS_FAIL;
 

@@ -333,7 +333,13 @@ start_dma(uint32_t endpoint_bdf,
   status = val_exerciser_ops_by_bdf(START_DMA, direction, endpoint_bdf);
   val_print(ACS_PRINT_DEBUG, " RDRVTK: DMA direction %u", direction);
   val_print(ACS_PRINT_DEBUG, " RDRVTK: DMA status 0x%x", status);
-  return (status == 0u) ? ACS_STATUS_PASS : ACS_STATUS_FAIL;
+  if (!val_exerciser_dma_status_valid(status))
+  {
+    val_print(ACS_PRINT_ERR, " RDRVTK: DMA unusable status 0x%x", status);
+    return ACS_STATUS_ERR;
+  }
+
+  return (status == EXERCISER_DMA_SUCCESS) ? ACS_STATUS_PASS : ACS_STATUS_FAIL;
 }
 
 static uint32_t

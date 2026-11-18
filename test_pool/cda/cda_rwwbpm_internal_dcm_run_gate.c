@@ -676,10 +676,16 @@ run_direct_pa_dma(uint32_t endpoint_bdf,
     return ACS_STATUS_ERR;
 
   status = val_exerciser_ops_by_bdf(START_DMA, direction, endpoint_bdf);
-  if (status != 0u)
+  if (!val_exerciser_dma_status_valid(status))
+  {
+    val_print(ACS_PRINT_ERR, " RWWBPM: direct PA DMA unusable status 0x%x", status);
+    return ACS_STATUS_ERR;
+  }
+
+  if (status != EXERCISER_DMA_SUCCESS)
   {
     val_print(ACS_PRINT_DEBUG,
-              " RWWBPM: direct PA DMA direction %u rejected",
+              " RWWBPM: direct PA DMA direction %u completed with an error",
               (uint64_t)direction);
     val_print(ACS_PRINT_DEBUG,
               " RWWBPM: direct PA DMA status %u",
@@ -1117,10 +1123,10 @@ exercise_rule(TEST_CONTEXT *context)
                               test_hpa,
                               EDMA_FROM_DEVICE);
 
-  /* A setup error does not demonstrate rejection of a non-RUN access. */
+  /* Setup/execution errors do not demonstrate rejection of a non-RUN access. */
   if (status == ACS_STATUS_ERR)
   {
-    val_print(ACS_PRINT_ERR, " RWWBPM: negative DCM DMA setup failed", 0);
+    val_print(ACS_PRINT_ERR, " RWWBPM: negative DCM DMA setup/execution failed", 0);
     result = ACS_STATUS_FAIL;
     goto cleanup;
   }
