@@ -508,8 +508,10 @@ val_exerciser_ats_translate_by_bdf(uint32_t bdf,
   @param length     DMA transfer length
   @param direction  Exerciser DMA direction
 
-  @return ACS_STATUS_PASS when DMA completes, ACS_STATUS_FAIL when the
-          transaction is rejected, or ACS_STATUS_ERR for invalid input/setup.
+  @return ACS_STATUS_PASS for successful completion, ACS_STATUS_FAIL for a
+          completed internal error or ACS_STATUS_ERR for invalid input/setup
+          or an unusable DMA result. A completed internal error only supports
+          rejection when the caller independently checks data or permissions.
 **/
 uint32_t
 val_exerciser_dma_with_atc_by_bdf(uint32_t bdf,
@@ -537,7 +539,14 @@ val_exerciser_dma_with_atc_by_bdf(uint32_t bdf,
         return ACS_STATUS_ERR;
 
     dma_status = val_exerciser_ops_by_bdf(START_DMA, direction, bdf);
-    return (dma_status == 0u) ? ACS_STATUS_PASS : ACS_STATUS_FAIL;
+    if (!val_exerciser_dma_status_valid(dma_status))
+    {
+        val_print(ACS_PRINT_ERR, " ATC DMA BDF 0x%x", bdf);
+        val_print(ACS_PRINT_ERR, " ATC DMA unusable status 0x%x", dma_status);
+        return ACS_STATUS_ERR;
+    }
+
+    return (dma_status == EXERCISER_DMA_SUCCESS) ? ACS_STATUS_PASS : ACS_STATUS_FAIL;
 }
 
 uint32_t

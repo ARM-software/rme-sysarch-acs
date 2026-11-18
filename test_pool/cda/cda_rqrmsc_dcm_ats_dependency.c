@@ -1077,11 +1077,16 @@ exercise_rule(RQRMSC_CONTEXT *context)
             " RQRMSC: GPC denial prevented a usable ATS translation",
             0);
 
-  /* Media integrity is definitive even if the exerciser reports stale status. */
-  (void)val_exerciser_dma_with_atc_by_bdf(context->endpoint_bdf,
-                                          dcm_iova,
-                                          DMA_TEST_LENGTH,
-                                          EDMA_FROM_DEVICE);
+  /* Only a completed DMA can support the media-integrity rejection check. */
+  status = val_exerciser_dma_with_atc_by_bdf(context->endpoint_bdf,
+                                             dcm_iova,
+                                             DMA_TEST_LENGTH,
+                                             EDMA_FROM_DEVICE);
+  if (status == ACS_STATUS_ERR)
+  {
+    result = status;
+    goto cleanup;
+  }
 
   if ((val_cxl_exerciser_backdoor_read64(context->endpoint_bdf,
                                           dcm_dpa,
