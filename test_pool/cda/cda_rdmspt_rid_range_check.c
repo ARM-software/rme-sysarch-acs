@@ -201,10 +201,10 @@ run_d2h_dma_check(uint32_t endpoint_bdf,
                   uint32_t expect_match)
 {
   uint32_t status;
-  uint32_t match;
 
   if ((buffer_src == NULL) || (buffer_dst == NULL) ||
-      (buffer_src_pa == 0u) || (buffer_dst_pa == 0u))
+      (buffer_src_pa == 0u) || (buffer_dst_pa == 0u) ||
+      (length == 0u) || ((length % sizeof(uint32_t)) != 0u))
     return ACS_STATUS_ERR;
 
   if (load_device != 0u)
@@ -269,18 +269,19 @@ run_d2h_dma_check(uint32_t endpoint_bdf,
                                              length) != ACS_STATUS_PASS)
     return ACS_STATUS_ERR;
 
+  /* A denied write must leave the entire destination sentinel unchanged. */
+  if (expect_match == 0u)
+    return val_memory_has_byte_pattern_el3((uint64_t)buffer_dst,
+                                            length,
+                                            RDMSPT_DST_PATTERN);
+
   status = val_memory_compare_el3((uint64_t)buffer_src,
                                   (uint64_t)buffer_dst,
                                   length);
   if (status == ACS_STATUS_ERR)
     return ACS_STATUS_ERR;
 
-  match = (status == 0u) ? 1u : 0u;
-
-  if (expect_match != 0u)
-    return (match != 0u) ? ACS_STATUS_PASS : ACS_STATUS_FAIL;
-
-  return (match == 0u) ? ACS_STATUS_PASS : ACS_STATUS_FAIL;
+  return (status == 0u) ? ACS_STATUS_PASS : ACS_STATUS_FAIL;
 }
 
 static uint32_t
