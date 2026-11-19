@@ -91,6 +91,9 @@ restore_context_state(TEST_CONTEXT *context)
   uint32_t ctl3_readback;
   uint32_t ctl4_readback;
 
+  if (val_cda_dma_recovery_required())
+    return ACS_STATUS_ERR;
+
   if (context == NULL)
     return ACS_STATUS_ERR;
 
@@ -223,7 +226,8 @@ configure_smmu_master(uint32_t endpoint_bdf, smmu_master_attributes_t *master_ou
 }
 
 static uint32_t
-install_smmu_mapping(const smmu_master_attributes_t *master,
+install_smmu_mapping(uint32_t endpoint_bdf,
+                     const smmu_master_attributes_t *master,
                      uint64_t iova,
                      uint64_t target_pa,
                      uint64_t page_size,
@@ -277,10 +281,9 @@ install_smmu_mapping(const smmu_master_attributes_t *master,
   if (val_rlm_pgt_create(mem_desc, &pgt_desc))
     return ACS_STATUS_ERR;
 
-  val_pe_reg_write(VTTBR, pgt_desc.pgt_base);
   if (val_smmu_rlm_map_el3((smmu_master_attributes_t *)master, &pgt_desc))
   {
-    (void)val_cda_release_dma_mapping((smmu_master_attributes_t *)master,
+    (void)val_cda_release_dma_mapping(endpoint_bdf, (smmu_master_attributes_t *)master,
                                        &pgt_desc, 1u);
     return ACS_STATUS_ERR;
   }
@@ -738,7 +741,7 @@ exercise_rule(TEST_CONTEXT *context)
 
     if ((status == ACS_STATUS_PASS) &&
         (val_dpt_invalidate_all(master.smmu_index) == 0u) &&
-        (install_smmu_mapping(&master,
+        (install_smmu_mapping(context->endpoint_bdf, &master,
                               ats_iova,
                               ats_old_pa,
                               page_size,
@@ -746,6 +749,12 @@ exercise_rule(TEST_CONTEXT *context)
     {
       old_pgt_created = 1u;
       atc_probe_enabled = 1u;
+    }
+
+    if (val_cda_dma_recovery_required())
+    {
+      result = ACS_STATUS_ERR;
+      goto cleanup;
     }
 
     if (atc_probe_enabled == 0u)
@@ -842,7 +851,7 @@ exercise_rule(TEST_CONTEXT *context)
 
   if (atc_probe_enabled != 0u)
   {
-    status = install_smmu_mapping(&master,
+    status = install_smmu_mapping(context->endpoint_bdf, &master,
                                   ats_iova,
                                   ats_new_pa,
                                   page_size,
@@ -1005,6 +1014,9 @@ exercise_rule(TEST_CONTEXT *context)
   result = ACS_STATUS_PASS;
 
 cleanup:
+  if (val_cda_quiesce_dma(context->endpoint_bdf) != ACS_STATUS_PASS)
+    return ACS_STATUS_ERR;
+
   val_memory_clear_el3_access_state();
   val_cxl_aer_clear(context->root_bdf, context->aer_offset);
 
@@ -1109,12 +1121,14 @@ cleanup:
     (void)val_add_gpt_entry_el3(pgt_desc_new.pgt_base, GPT_ANY);
 
   if ((old_pgt_created != 0u) &&
-      (val_cda_release_dma_mapping(&master, &pgt_desc_old, 1u) != ACS_STATUS_PASS))
-    result = ACS_STATUS_FAIL;
+      (val_cda_release_dma_mapping(context->endpoint_bdf,
+                                   &master, &pgt_desc_old, 1u) != ACS_STATUS_PASS))
+    return ACS_STATUS_ERR;
 
   if ((new_pgt_created != 0u) &&
-      (val_cda_release_dma_mapping(&master, &pgt_desc_new, 1u) != ACS_STATUS_PASS))
-    result = ACS_STATUS_FAIL;
+      (val_cda_release_dma_mapping(context->endpoint_bdf,
+                                   &master, &pgt_desc_new, 1u) != ACS_STATUS_PASS))
+    return ACS_STATUS_ERR;
 
   if (smmu_active != 0u)
     (void)val_smmu_disable(master.smmu_index);

@@ -353,7 +353,6 @@ configure_smmu_maps(uint32_t endpoint_bdf,
   if (val_rlm_pgt_create(mem_desc, realm_pgt) != 0u)
     return ACS_STATUS_ERR;
 
-  val_pe_reg_write(VTTBR, realm_pgt->pgt_base);
   master->stage2 = 1u;
   if (val_smmu_rlm_map_el3(master, realm_pgt) != 0u)
     return ACS_STATUS_ERR;
@@ -695,15 +694,15 @@ exercise_rule(const RSHSXK_DEVICE_CONTEXT *device)
                          page_size,
                          EDMA_FROM_DEVICE);
 
-  /* Restore Realm access before EL3 examines the protected destination. */
-  if (val_add_gpt_entry_el3(destination_pa, GPT_REALM) != 0u ||
-      val_smmu_gpt_invalidate_el3(&master) != 0u)
+  if (dma_status == ACS_STATUS_ERR)
   {
     result = ACS_STATUS_ERR;
     goto cleanup;
   }
 
-  if (dma_status == ACS_STATUS_ERR)
+  /* Restore Realm access before EL3 examines the protected destination. */
+  if (val_add_gpt_entry_el3(destination_pa, GPT_REALM) != 0u ||
+      val_smmu_gpt_invalidate_el3(&master) != 0u)
   {
     result = ACS_STATUS_ERR;
     goto cleanup;
@@ -774,6 +773,12 @@ exercise_rule(const RSHSXK_DEVICE_CONTEXT *device)
                            page_size,
                            EDMA_FROM_DEVICE);
 
+  if (dma_status == ACS_STATUS_ERR)
+  {
+    result = ACS_STATUS_ERR;
+    goto cleanup;
+  }
+
   /* EL3 compares the buffers only after restoring their Realm GPT ownership. */
   if (val_add_gpt_entry_el3(source_pa, GPT_REALM) != 0u ||
       val_add_gpt_entry_el3(destination_pa, GPT_REALM) != 0u ||
@@ -816,18 +821,18 @@ exercise_rule(const RSHSXK_DEVICE_CONTEXT *device)
                          page_size,
                          EDMA_FROM_DEVICE);
 
+  if (dma_status == ACS_STATUS_ERR)
+  {
+    result = ACS_STATUS_ERR;
+    goto cleanup;
+  }
+
   /* Restore policy before observing data and before entering common cleanup. */
   if ((set_dpt_access(destination_pa,
                       master.smmu_index,
                       DPT_RDWR_ACCESS_ENTRY) != ACS_STATUS_PASS) ||
       (val_add_gpt_entry_el3(destination_pa, GPT_REALM) != 0u) ||
       (val_smmu_gpt_invalidate_el3(&master) != 0u))
-  {
-    result = ACS_STATUS_ERR;
-    goto cleanup;
-  }
-
-  if (dma_status == ACS_STATUS_ERR)
   {
     result = ACS_STATUS_ERR;
     goto cleanup;
@@ -847,6 +852,9 @@ exercise_rule(const RSHSXK_DEVICE_CONTEXT *device)
   result = ACS_STATUS_PASS;
 
 cleanup:
+  if (val_cda_quiesce_dma(device->endpoint_bdf) != ACS_STATUS_PASS)
+    return ACS_STATUS_ERR;
+
   /*
    * Unwind in dependency order: request attributes and DPT/GPT policy first,
    * translation structures next, then the protected link and RP controls.
@@ -886,11 +894,12 @@ cleanup:
     (void)val_add_gpt_entry_el3(realm_pgt.pgt_base, GPT_ANY);
 
   if ((realm_pgt.pgt_base != 0u) &&
-      (val_cda_release_dma_mapping(&master, &realm_pgt, 1u) != ACS_STATUS_PASS))
-    result = ACS_STATUS_FAIL;
+      (val_cda_release_dma_mapping(device->endpoint_bdf,
+                                   &master, &realm_pgt, 1u) != ACS_STATUS_PASS))
+    return ACS_STATUS_ERR;
   if ((ns_pgt.pgt_base != 0u) &&
-      (val_cda_release_dma_mapping(&master, &ns_pgt, 0u) != ACS_STATUS_PASS))
-    result = ACS_STATUS_FAIL;
+      (val_cda_release_dma_mapping(device->endpoint_bdf, &master, &ns_pgt, 0u) != ACS_STATUS_PASS))
+    return ACS_STATUS_ERR;
   if (master.smmu_index != ACS_INVALID_INDEX)
     (void)val_smmu_disable(master.smmu_index);
 

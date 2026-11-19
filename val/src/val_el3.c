@@ -571,6 +571,8 @@ uint32_t val_rlm_smmu_map(uint32_t smmu_info)
 
 /**
  *  @brief  This API is used to map the REALM page table for SMMU in el3.
+ *          The SMMU uses pgt_attr->pgt_base, not the PE's VTTBR. Callers
+ *          must not change VTTBR to install this DMA mapping.
  *          Returns 1 on error, 0 on success.
  *  @return 1 on error, 0 on success
  */

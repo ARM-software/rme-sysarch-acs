@@ -29,6 +29,7 @@
 #include "val/include/val_interface.h"
 #include "val/include/val_pe.h"
 #include "val/include/val.h"
+#include "val/include/val_cda.h"
 
 #include "RmeAcs.h"
 
@@ -995,7 +996,7 @@ INTN EFIAPI ShellAppMainrme(IN UINTN Argc, IN CHAR16** Argv)
   if (acs_is_module_enabled(CDA_MODULE))
     Status |= val_rme_cda_execute_tests(val_pe_get_num());
 
-  if (acs_is_module_enabled(TDISP_MODULE))
+  if (!val_cda_dma_recovery_required() && acs_is_module_enabled(TDISP_MODULE))
     Status |= val_rme_tdisp_execute_tests(val_pe_get_num());
 
 
@@ -1007,7 +1008,11 @@ print_test_status:
   val_print(ACS_PRINT_ALWAYS, " Tests Failed = %2d\n", g_rme_tests_fail);
   val_print(ACS_PRINT_ALWAYS,
                          " -------------------------------------------------------------- \n", 0);
-  freeRmeAcsMem();
+  if (!val_cda_dma_recovery_required())
+    freeRmeAcsMem();
+  else
+    val_print(ACS_PRINT_ALWAYS,
+              "\n CDA DMA cleanup incomplete. Resources retained; reset before rerunning ACS.\n", 0);
 
   if (g_rme_log_file_handle)
   {

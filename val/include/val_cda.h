@@ -102,7 +102,11 @@ uint32_t val_cda_prepare_realm_dma_mapping(
                                        uint64_t page_size,
                                        smmu_master_attributes_t *master,
                                        pgt_descriptor_t *pgt_desc);
-uint32_t val_cda_release_dma_mapping(smmu_master_attributes_t *master,
+uint32_t val_cda_dma_recovery_required(void);
+void val_cda_retain_dma_state(uint32_t endpoint_bdf);
+uint32_t val_cda_quiesce_dma(uint32_t endpoint_bdf);
+uint32_t val_cda_release_dma_mapping(uint32_t endpoint_bdf,
+                                      smmu_master_attributes_t *master,
                                       pgt_descriptor_t *pgt_desc,
                                       uint32_t realm);
 uint32_t val_cda_populate_realm_device_cache_line(

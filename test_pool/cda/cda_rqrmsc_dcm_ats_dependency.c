@@ -122,6 +122,9 @@ restore_context_state(RQRMSC_CONTEXT *context)
   uint32_t restore_status;
   uint32_t readback;
 
+  if (val_cda_dma_recovery_required())
+    return ACS_STATUS_ERR;
+
   if (context == NULL)
     return ACS_STATUS_ERR;
 
@@ -335,10 +338,10 @@ configure_smmu_map(uint32_t endpoint_bdf,
   val_print(ACS_PRINT_DEBUG, " RQRMSC: realm PGT base 0x%llx",
             pgt_desc.pgt_base);
 
-  val_pe_reg_write(VTTBR, pgt_desc.pgt_base);
   if (val_smmu_rlm_map_el3(master_out, &pgt_desc))
   {
-    (void)val_cda_release_dma_mapping(master_out, &pgt_desc, 1u);
+    if (val_cda_release_dma_mapping(endpoint_bdf, master_out, &pgt_desc, 1u) != ACS_STATUS_PASS)
+      return ACS_STATUS_ERR;
     (void)val_smmu_disable(smmu_index);
     master_out->smmu_index = ACS_INVALID_INDEX;
     return ACS_STATUS_ERR;
@@ -1104,6 +1107,9 @@ exercise_rule(RQRMSC_CONTEXT *context)
   result = ACS_STATUS_PASS;
 
 cleanup:
+  if (val_cda_quiesce_dma(context->endpoint_bdf) != ACS_STATUS_PASS)
+    return ACS_STATUS_ERR;
+
   (void)val_exerciser_set_param_by_bdf(CFG_TXN_ATTRIBUTES,
                                        TXN_ATC_ENTRY,
                                        ATC_ENTRY_DISABLE,
@@ -1132,8 +1138,9 @@ cleanup:
     result = ACS_STATUS_FAIL;
 
   if ((rlm_pgt_created != 0u) &&
-      (val_cda_release_dma_mapping(&master, &pgt_desc, 1u) != ACS_STATUS_PASS))
-    result = ACS_STATUS_FAIL;
+      (val_cda_release_dma_mapping(context->endpoint_bdf,
+                                   &master, &pgt_desc, 1u) != ACS_STATUS_PASS))
+    return ACS_STATUS_ERR;
   if (smmu_active != 0u)
     (void)val_smmu_disable(master.smmu_index);
 

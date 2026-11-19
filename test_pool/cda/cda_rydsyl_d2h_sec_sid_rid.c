@@ -105,6 +105,9 @@ restore_rmecda_registers(const RYDSYL_CONTEXT *context)
   uint32_t readback;
   uint32_t ctl1_unlocked;
 
+  if (val_cda_dma_recovery_required())
+    return ACS_STATUS_ERR;
+
   if (context == NULL)
     return ACS_STATUS_ERR;
 
@@ -848,7 +851,6 @@ check_implicit_sec_sid_and_rid(uint32_t endpoint_bdf,
   }
   pgt_rlm_created = 1u;
 
-  val_pe_reg_write(VTTBR, pgt_desc_rlm.pgt_base);
   master.stage2 = 1;
   if (val_smmu_rlm_map_el3(&master, &pgt_desc_rlm))
   {
@@ -937,6 +939,9 @@ check_implicit_sec_sid_and_rid(uint32_t endpoint_bdf,
   *positive_done = 1u;
 
 cleanup:
+  if (val_cda_quiesce_dma(endpoint_bdf) != ACS_STATUS_PASS)
+    return ACS_STATUS_ERR;
+
   if (buffer_valid != 0u)
   {
     if (val_add_gpt_entry_el3(buffer_src_pa, GPT_ANY))
@@ -959,13 +964,13 @@ cleanup:
   if (smmu_rlm_mapped != 0u)
     smmu_rlm_mapped = 0u;
   if ((pgt_rlm_created != 0u) &&
-      (val_cda_release_dma_mapping(&master, &pgt_desc_rlm, 1u) != ACS_STATUS_PASS))
-    result = ACS_STATUS_FAIL;
+      (val_cda_release_dma_mapping(endpoint_bdf, &master, &pgt_desc_rlm, 1u) != ACS_STATUS_PASS))
+    return ACS_STATUS_ERR;
   if (smmu_ns_mapped != 0u)
     smmu_ns_mapped = 0u;
   if ((pgt_ns_created != 0u) &&
-      (val_cda_release_dma_mapping(&master, &pgt_desc_ns, 0u) != ACS_STATUS_PASS))
-    result = ACS_STATUS_FAIL;
+      (val_cda_release_dma_mapping(endpoint_bdf, &master, &pgt_desc_ns, 0u) != ACS_STATUS_PASS))
+    return ACS_STATUS_ERR;
   if (master.smmu_index != ACS_INVALID_INDEX)
     val_smmu_disable(master.smmu_index);
 
@@ -1128,7 +1133,6 @@ check_non_run_realm_dma_rejected(uint32_t endpoint_bdf,
   }
   pgt_rlm_created = 1u;
 
-  val_pe_reg_write(VTTBR, pgt_desc_rlm.pgt_base);
   master.stage2 = 1;
   if (val_smmu_rlm_map_el3(&master, &pgt_desc_rlm))
   {
@@ -1237,6 +1241,9 @@ check_non_run_realm_dma_rejected(uint32_t endpoint_bdf,
     val_print(ACS_PRINT_ERR, " RYDSYL: non-RUN D2H rejection check failed", 0);
 
 cleanup:
+  if (val_cda_quiesce_dma(endpoint_bdf) != ACS_STATUS_PASS)
+    return ACS_STATUS_ERR;
+
   if (buffer_valid != 0u)
   {
     if (val_add_gpt_entry_el3(buffer_src_pa, GPT_ANY))
@@ -1259,13 +1266,13 @@ cleanup:
   if (smmu_rlm_mapped != 0u)
     smmu_rlm_mapped = 0u;
   if ((pgt_rlm_created != 0u) &&
-      (val_cda_release_dma_mapping(&master, &pgt_desc_rlm, 1u) != ACS_STATUS_PASS))
-    result = ACS_STATUS_FAIL;
+      (val_cda_release_dma_mapping(endpoint_bdf, &master, &pgt_desc_rlm, 1u) != ACS_STATUS_PASS))
+    return ACS_STATUS_ERR;
   if (smmu_ns_mapped != 0u)
     smmu_ns_mapped = 0u;
   if ((pgt_ns_created != 0u) &&
-      (val_cda_release_dma_mapping(&master, &pgt_desc_ns, 0u) != ACS_STATUS_PASS))
-    result = ACS_STATUS_FAIL;
+      (val_cda_release_dma_mapping(endpoint_bdf, &master, &pgt_desc_ns, 0u) != ACS_STATUS_PASS))
+    return ACS_STATUS_ERR;
   if (master.smmu_index != ACS_INVALID_INDEX)
     val_smmu_disable(master.smmu_index);
 
@@ -1383,6 +1390,9 @@ exercise_rule(const RYDSYL_CONTEXT *context)
   result = ACS_STATUS_PASS;
 
 cleanup:
+  if (val_cda_quiesce_dma(context->endpoint_bdf) != ACS_STATUS_PASS)
+    return ACS_STATUS_ERR;
+
   if (ide_enabled != 0u)
   {
     if (val_cxl_ide_disable_link(context->root_index,
