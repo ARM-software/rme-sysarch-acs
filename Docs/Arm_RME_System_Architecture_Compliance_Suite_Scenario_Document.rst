@@ -1080,21 +1080,14 @@ notes for each rule, see the separate
       - IMPLEMENTATION DEFINED registers that can impact the RME security guarantee and that must be programmed by Non-secure state.
       - For example, RP registers that perform address translation between system hardware address space and PCIe address space.
 
-      RGSTJC: Any of the following events transitions all hosted IDE Streams to IDE Insecure state:
-
-      - A reset or loss of state of a write-detect, write-protect or full-protect register.
-      - A reset or loss of state of a Root Port component that affects the RME security guarantee.
-
     -
 
-      IMPLEMENTATION DEFINED registers that can impact the RME security guarantee and that must be programmed by Non-secure state.
+      1. Enable TDISP and establish a Secure, Locked Selective IDE stream between the Root Port and endpoint.
+      2. Write the applicable Root Port configuration registers using Non-secure and Secure PAS, starting each write with a Secure, Locked stream.
+      3. Check that each write transitions the stream to Insecure and clears its lock bit.
+      4. Restore the registers and original configuration after the checks.
 
-      For example, RP registers that perform address translation between system hardware address space and PCIe address space.
-
-      1. Establish an IDE stream between RP and EP.
-      2. The IDE stream should be in secure state.
-      3. Modify the RP configuration registers.
-      4. Check the write-detect property by ensuring the IDE stream is transitioned to Insecure state.
+      This test covers the listed registers on one Selective IDE stream.
 
   * -
 

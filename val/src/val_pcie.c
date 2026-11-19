@@ -2902,38 +2902,86 @@ uint32_t val_pcie_disable_tdisp(uint32_t bdf)
   return 0;
 }
 
-/**
-  @brief  Returns whether a device's bit-field passed the compliance check or not.
-          The device under test is indicated by input bdf.
+/* Write one configuration DWORD using the requested PAS.
+ * The caller sets the configuration page GPI to allow access.
+ */
+static uint32_t
+val_pcie_write_cfg_by_pas(uint32_t bdf, uint32_t offset, uint32_t data, uint64_t pas)
+{
+  /* Separate virtual mappings give the same physical page different Access PAS values. */
+  static uint64_t cached_va[4], cached_pa[4], cached_tg[4];
+  uint64_t cfg_addr = val_pcie_get_bdf_config_addr(bdf);
+  uint64_t tg = val_get_min_tg();
+  uint64_t attr, va, page_pa;
 
-  @param  bdf           - Segment/Bus/Dev/Func in the format of PCIE_CREATE_BDF
-  @param  bitfield_entry- Expected bit-field entry configuration for the comparison
-  @return Return 0 for success, else 1 for failure.
-**/
+  /* Validate the configuration address, page size and DWORD offset. */
+  if (!cfg_addr || tg < PCIE_CFG_SIZE || (tg & (tg - 1u)) ||
+      !shared_data || pas > REALM_PAS ||
+      offset > PCIE_CFG_SIZE - sizeof(uint32_t) || (offset & WORD_ALIGN_MASK))
+      return 1;
+
+  /* Reuse the mapping for this PAS when the physical page and page size match. */
+  page_pa = cfg_addr & ~(tg - 1u);
+  va = cached_va[pas];
+  if (!va || cached_pa[pas] != page_pa || cached_tg[pas] != tg)
+  {
+      /* A different page gets a fresh VA; the previous mapping stays unchanged. */
+      va = val_get_free_va(tg);
+      if (!va || (va & (tg - 1u)))
+          return 1;
+      attr = LOWER_ATTRS(PGT_ENTRY_ACCESS | SHAREABLE_ATTR(OUTER_SHAREABLE) |
+                         GET_ATTR_INDEX(DEV_MEM_nGnRnE) | PGT_ENTRY_AP_RW | PAS_ATTR(pas));
+      if (val_add_mmu_entry_el3(va, page_pa, attr))
+          return 1;
+      cached_va[pas] = va;
+      cached_pa[pas] = page_pa;
+      cached_tg[pas] = tg;
+  }
+
+  /* Write the DWORD through the PAS-specific virtual address. */
+  shared_data->num_access = 1;
+  shared_data->shared_data_access[0].addr = va + (cfg_addr & (tg - 1u)) + offset;
+  shared_data->shared_data_access[0].access_type = WRITE_DATA;
+  shared_data->shared_data_access[0].data = data;
+  return val_pe_access_mut_el3();
+}
+
+/*
+ * Check the stream state and SEL_STR_LOCK after an NS/S configuration write.
+
+ * Capture write-detect state before restoring the original configuration through Root PAS.
+ * The caller saves/restores the ECAM GPI, allows PAS accesses and sets SEL_STR_LOCK.
+ */
 uint32_t val_pcie_write_detect_bitfield_check(uint32_t bdf, uint64_t *bitfield_entry,
-                                              uint32_t ide_sel_str_cnt)
+                                              uint32_t ide_sel_str_cnt, uint64_t access_pas)
 {
 
   uint32_t cap_base;
-  uint32_t id;
   uint32_t reg_value;
   uint32_t reg_offset;
   uint32_t temp_reg_value;
-  uint32_t reg_overwrite_value;
   uint32_t alignment_byte_cnt;
   uint32_t status = PCIE_SUCCESS;
+  uint32_t da_cap_base;
+  uint32_t lock_value;
+  uint32_t stream_state;
 
   pcie_cfgreg_bitfield_entry *bf_entry;
 
+  /* Validate the table entry, selected stream and requested Access PAS. */
+  if (!bitfield_entry || !ide_sel_str_cnt || ide_sel_str_cnt > 32u ||
+      (access_pas != NONSECURE_PAS && access_pas != SECURE_PAS))
+      return 1;
   bf_entry = (pcie_cfgreg_bitfield_entry *)bitfield_entry;
+  if (bf_entry->attr != WRITE_DETECT || bf_entry->start > bf_entry->end || bf_entry->end > 31u)
+      return 1;
 
-  /*
-   * Calculate word alignment byte count and adjust
-   * reg_offset to read word-aligned offsets always.
-   */
+  /* Align the register offset; include its byte displacement when locating the field. */
   reg_offset = bf_entry->reg_offset;
   alignment_byte_cnt = (reg_offset & WORD_ALIGN_MASK);
   reg_offset = reg_offset - alignment_byte_cnt;
+  if (bf_entry->end + alignment_byte_cnt * BITS_IN_BYTE > 31u)
+      return 1;
 
   switch (bf_entry->reg_type)
   {
@@ -2942,17 +2990,14 @@ uint32_t val_pcie_write_detect_bitfield_check(uint32_t bdf, uint64_t *bitfield_e
           break;
       case PCIE_CAP:
           status = val_pcie_find_capability(bdf, PCIE_CAP, bf_entry->cap_id, &cap_base);
-          id = bf_entry->cap_id;
           break;
       case PCIE_ECAP:
           if (bf_entry->ecap_id == ECID_DVSEC)
           {
             status = val_pcie_find_da_capability(bdf, &cap_base);
-            id = bf_entry->ecap_id;
             break;
           }
           status = val_pcie_find_capability(bdf, PCIE_ECAP, bf_entry->ecap_id, &cap_base);
-          id = bf_entry->ecap_id;
           break;
       default:
           val_print(ACS_PRINT_ERR, " Invalid reg_type : 0x%x  ", bf_entry->reg_type);
@@ -2960,50 +3005,60 @@ uint32_t val_pcie_write_detect_bitfield_check(uint32_t bdf, uint64_t *bitfield_e
   }
 
   if (status != PCIE_SUCCESS)
-  {
-      val_print(ACS_PRINT_ALWAYS, "\n\t\tWARN:  PCIe Capability 0x%x", id);
-      val_print(ACS_PRINT_ALWAYS, " not found for BDF 0x%x", bdf);
-      val_print(ACS_PRINT_WARN, "", 0);
       return status;
-  }
 
-    /* Derive bit-field of interest from the register value */
-  val_pcie_read_cfg(bdf, cap_base + reg_offset, &reg_value);
+  if (val_pcie_read_cfg(bdf, cap_base + reg_offset, &reg_value) != PCIE_SUCCESS ||
+      reg_value == PCIE_UNKNOWN_RESPONSE)
+      return 1;
 
-  /* Check if bit-field attribute is proper */
-  switch (bf_entry->attr)
+  /* Require the caller's selected stream to be Secure and locked before the write. */
+  if (val_pcie_find_da_capability(bdf, &da_cap_base) ||
+      val_get_sel_str_status(bdf, ide_sel_str_cnt, &stream_state) ||
+      stream_state != STREAM_STATE_SECURE ||
+      val_pcie_read_cfg(bdf, da_cap_base + RMEDA_CTL2, &lock_value) ||
+      !(lock_value & (1u << (ide_sel_str_cnt - 1u))))
+      return 1;
+
+  /* XOR the table bits and write the aligned DWORD. */
+  temp_reg_value = reg_value;
+  reg_value ^= REG_MASK(bf_entry->end, bf_entry->start) <<
+               REG_SHIFT(alignment_byte_cnt, bf_entry->start);
+  /* Write zeros to adjacent RW1C Status bits so neither write clears them. */
+  if ((bf_entry->reg_type == HEADER && reg_offset == TYPE01_CR) ||
+      (bf_entry->reg_type == PCIE_CAP && bf_entry->cap_id == CID_PCIECS &&
+       reg_offset == DCTLR_OFFSET))
   {
-      case WRITE_DETECT:
-          /* IDE must transition into Insecure state when written in Non-Secure state */
-          temp_reg_value = reg_value;
-          reg_value ^= (REG_MASK(bf_entry->end, bf_entry->start) <<
-                       REG_SHIFT(alignment_byte_cnt, bf_entry->start));
-          val_pcie_write_cfg(bdf, cap_base + reg_offset, reg_value);
-          /* Select the ide stream number and stream_id */
-          val_get_sel_str_status(bdf, ide_sel_str_cnt, &reg_overwrite_value);
-          /* Restore the original register value */
-          val_pcie_write_cfg(bdf, cap_base + reg_offset, temp_reg_value);
-          reg_value = STREAM_STATE_INSECURE;
-          break;
-      default:
-          val_print(ACS_PRINT_ERR, " Invalid Attribute : 0x%x  ", bf_entry->attr);
-          return 1;
+      reg_value &= 0xFFFFu;
+      temp_reg_value &= 0xFFFFu;
   }
+  status = val_pcie_write_cfg_by_pas(bdf, cap_base + reg_offset,
+                                     reg_value, access_pas);
+  /* Capture the write's effect before restoring the original DWORD through Root PAS. */
+  status |= val_get_sel_str_status(bdf, ide_sel_str_cnt, &stream_state);
+  status |= val_pcie_read_cfg(bdf, da_cap_base + RMEDA_CTL2, &lock_value);
+  if (val_pcie_write_cfg_by_pas(bdf, cap_base + reg_offset,
+                                temp_reg_value, ROOT_PAS))
+      return ACS_STATUS_ERR;
 
-  if (reg_overwrite_value != reg_value)
+  /* Report access errors before checking the captured stream and lock state. */
+  if (status)
+      return 1;
+
+  /* Check only the selected stream's lock bit, not the entire RMEDA_CTL2 register. */
+  lock_value = (lock_value >> (ide_sel_str_cnt - 1u)) & 1u;
+
+  if (stream_state != STREAM_STATE_INSECURE || lock_value != 0u)
   {
-      val_print(ACS_PRINT_ALWAYS, " BDF 0x%x : ", bdf);
-      val_print(ACS_PRINT_ALWAYS, bf_entry->err_str2, 0);
-      val_print(ACS_PRINT_ALWAYS, ": 0x%x", reg_overwrite_value);
-      val_print(ACS_PRINT_ALWAYS, " instead of 0x%x", reg_value);
-      if (!val_strncmp(bf_entry->err_str2, "WARNING", WARN_STR_LEN))
-          return 0;
+      val_print(ACS_PRINT_ERR, "ERROR Write-detect failed for IDE stream state or SEL_STR_LOCK", 0);
+      val_print(ACS_PRINT_ERR, " Stream state: 0x%x", stream_state);
+      val_print(ACS_PRINT_ERR, " SEL_STR_LOCK: 0x%x", lock_value);
       return 1;
   }
 
   /* Return pass status */
   val_print(ACS_PRINT_INFO, " BDF 0x%x : PASS", bdf);
   return 0;
+
 }
 
 static uint32_t
