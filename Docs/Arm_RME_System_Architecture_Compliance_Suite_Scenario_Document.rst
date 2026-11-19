@@ -1347,9 +1347,9 @@ notes for each rule, see the separate
       2. Enable CXL.mem for the endpoint and map the root port configuration space for Root access. Save the original RMECDA_CTL1, RMECDA_CTL3, and RMECDA_CTL4 register values for cleanup.
       3. Clear RMECDA_CTL1.LINK_STR_LOCK before changing the RID window. Program RMECDA_CTL4.RID_BASE and RMECDA_CTL3.RID_LIMIT to the endpoint TDI Requester ID, set RMECDA_CTL4.RID_RANGE_VALID, and then set RMECDA_CTL1.TDISP_EN and RMECDA_CTL1.LINK_STR_LOCK.
       4. Establish an SPDM session, transition the endpoint TDI to RUN, establish the CXL IDE link if supported, and verify that the link IDE stream is Active when IDE is supported.
-      5. Configure SMMU mappings and GPT entries for Realm DMA source and destination buffers. Program the exerciser to use translated addressing and its own Requester ID.
+      5. Configure SMMU mappings and GPT entries for Realm DMA source and destination buffers. Program the exerciser to use untranslated addressing and its own Requester ID.
       6. With the TDI in RUN state, issue device-to-host DMA without explicitly overriding SEC_SID in the exerciser. Verify the DMA completes and the destination buffer matches the source buffer. This acceptance indirectly validates that the device/root complex supplied the TDI Requester ID and Realm identity required by the configured RID window and Realm access policy.
-      7. Stop the TDI so it is no longer in RUN state and issue the same Realm DMA path. Verify the request is rejected and the destination buffer is not updated.
+      7. Stop the TDI so it is no longer in RUN state. Load a known payload using Non-secure source and destination buffers and verify a permitted DMA round trip. Change only the destination's GPT ownership to Realm, initialize its sentinel through a Realm EL3 mapping, and issue device-to-host DMA using the verified payload without reloading the device. Require a usable DMA completion result and verify that every destination byte retains its sentinel value. Fail if any byte changes, including a partial write.
       8. Disable the IDE link if it was enabled, close the SPDM session, restore GPT/SMMU state, and restore RMECDA_CTL1, RMECDA_CTL3, and RMECDA_CTL4.
 
       Note: This CDA scenario is applicable only to CHI-C2C-capable devices. The CHI SEC_SID and CHI RID fields are not directly readable by ACS software, so the test uses host-port RID range programming and Realm DMA acceptance/rejection as the observable validation mechanism.
@@ -1372,7 +1372,7 @@ notes for each rule, see the separate
       6. Positive check: clear RMECDA_CTL1.LINK_STR_LOCK, program RMECDA_CTL4.RID_BASE and RMECDA_CTL3.RID_LIMIT to exactly the endpoint Requester ID, set RMECDA_CTL4.RID_RANGE_VALID, then set RMECDA_CTL1.LINK_STR_LOCK.
       7. Load the exerciser device buffer using host-to-device DMA, issue device-to-host DMA into the destination page, and verify that the destination buffer matches the source buffer. A match means the in-range Requester ID was accepted.
       8. Negative check: clear RMECDA_CTL1.LINK_STR_LOCK, program a valid RID range that excludes the endpoint Requester ID, set RMECDA_CTL4.RID_RANGE_VALID, and set RMECDA_CTL1.LINK_STR_LOCK again.
-      9. Issue device-to-host DMA without reloading the device buffer and verify the destination buffer remains different from the source buffer. A mismatch means the out-of-range Requester ID was rejected by the host port.
+      9. Initialize the destination to a sentinel distinct from the verified device payload and issue device-to-host DMA without reloading the device buffer. Require a usable DMA completion result and verify that every destination byte retains its sentinel value. Fail if any byte changes, including a partial write.
       10. Restore RMECDA_CTL1, RMECDA_CTL3, and RMECDA_CTL4, disable the endpoint SMMU mapping, restore GPT entries, and free the DMA pages.
 
       Note: This CDA scenario is applicable only to CHI-C2C-capable devices and validates the RID range indirectly through D2H DMA acceptance/rejection.

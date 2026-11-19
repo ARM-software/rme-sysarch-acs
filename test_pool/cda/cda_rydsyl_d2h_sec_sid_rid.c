@@ -40,6 +40,9 @@
 #define RMECDA_CTL1_TDISP_EN_MASK       0x1u
 #define RMECDA_CTL1_LINK_STR_LOCK_MASK  (1u << 1)
 
+#define RYDSYL_SRC_PATTERN 0x5Au
+#define RYDSYL_DST_PATTERN 0x00u
+
 #if ENABLE_SPDM
 
 /*
@@ -598,24 +601,32 @@ stop_tdisp_interface(uint32_t endpoint_bdf,
 }
 
 static uint32_t
-run_realm_dma_round(uint32_t endpoint_bdf,
-                    uint64_t buffer_src_pa,
-                    uint64_t buffer_dst_pa,
-                    uint64_t buffer_src_va,
-                    uint64_t buffer_dst_va,
-                    uint32_t length,
-                    uint32_t load_device,
-                    uint32_t expect_success)
+run_dma_round(uint32_t endpoint_bdf,
+                uint64_t buffer_src_pa,
+                uint64_t buffer_dst_pa,
+                uint64_t buffer_src_va,
+                uint64_t buffer_dst_va,
+                uint32_t length,
+                uint32_t load_device,
+                uint32_t expect_success)
 {
   uint32_t status;
 
+  if ((buffer_src_pa == 0u) || (buffer_dst_pa == 0u) ||
+      (buffer_src_va == 0u) || (buffer_dst_va == 0u) ||
+      (length == 0u) || ((length % sizeof(uint32_t)) != 0u))
+    return ACS_STATUS_ERR;
+
   /*
-   * Load device memory from the source buffer first, then issue the D2H DMA
-   * into the destination buffer. Check DMA completion before using the final
-   * compare to assess whether the host accepted the D2H request.
+   * Permitted controls load and verify the device payload. The denied D2H
+   * uses that payload without a reload that could itself be rejected.
    */
   if (load_device != 0u)
   {
+    if (val_memory_cache_clean_invalidate_range_el3(buffer_src_va,
+                                                     length) != ACS_STATUS_PASS)
+      return ACS_STATUS_ERR;
+
     status = val_exerciser_set_param_by_bdf(DMA_ATTRIBUTES,
                                             buffer_src_pa,
                                             length,
@@ -630,9 +641,13 @@ run_realm_dma_round(uint32_t endpoint_bdf,
       return ACS_STATUS_ERR;
     }
 
-    if ((expect_success != 0u) && (status != 0u))
+    if (status != EXERCISER_DMA_SUCCESS)
       return ACS_STATUS_FAIL;
   }
+
+  if (val_memory_cache_clean_invalidate_range_el3(buffer_dst_va,
+                                                   length) != ACS_STATUS_PASS)
+    return ACS_STATUS_ERR;
 
   status = val_exerciser_set_param_by_bdf(DMA_ATTRIBUTES,
                                           buffer_dst_pa,
@@ -651,14 +666,17 @@ run_realm_dma_round(uint32_t endpoint_bdf,
   if ((expect_success != 0u) && (status != 0u))
     return ACS_STATUS_FAIL;
 
+  if (val_memory_cache_invalidate_range_el3(buffer_dst_va, length) != ACS_STATUS_PASS)
+    return ACS_STATUS_ERR;
+
+  if (expect_success == 0u)
+    return val_memory_has_byte_pattern_el3(buffer_dst_va, length, RYDSYL_DST_PATTERN);
+
   status = val_memory_compare_el3(buffer_src_va, buffer_dst_va, length);
   if (status == ACS_STATUS_ERR)
     return ACS_STATUS_ERR;
 
-  if (expect_success != 0u)
-    return (status == 0u) ? ACS_STATUS_PASS : ACS_STATUS_FAIL;
-
-  return (status == 0u) ? ACS_STATUS_FAIL : ACS_STATUS_PASS;
+  return (status == 0u) ? ACS_STATUS_PASS : ACS_STATUS_FAIL;
 }
 
 static uint32_t
@@ -892,8 +910,8 @@ check_implicit_sec_sid_and_rid(uint32_t endpoint_bdf,
   if (val_memory_prepare_dma_buffers_el3(buffer_src,
                                          buffer_dst,
                                          length,
-                                         0x5Au,
-                                         0x00u) != ACS_STATUS_PASS)
+                                         RYDSYL_SRC_PATTERN,
+                                         RYDSYL_DST_PATTERN) != ACS_STATUS_PASS)
   {
     result = ACS_STATUS_ERR;
     goto cleanup;
@@ -903,14 +921,14 @@ check_implicit_sec_sid_and_rid(uint32_t endpoint_bdf,
    * RUN branch: do not program EXERCISER_SEC_SID.  A successful Realm DMA
    * proves the endpoint/root complex supplied the TDI RID and Realm SEC_SID.
    */
-  result = run_realm_dma_round(endpoint_bdf,
-                               buffer_src_pa,
-                               buffer_dst_pa,
-                               (uint64_t)buffer_src,
-                               (uint64_t)buffer_dst,
-                               length,
-                               1u,
-                               1u);
+  result = run_dma_round(endpoint_bdf,
+                          buffer_src_pa,
+                          buffer_dst_pa,
+                          (uint64_t)buffer_src,
+                          (uint64_t)buffer_dst,
+                          length,
+                          1u,
+                          1u);
   if (result != ACS_STATUS_PASS)
   {
     val_print(ACS_PRINT_ERR, " RYDSYL: RUN Realm DMA did not complete", 0);
@@ -983,8 +1001,9 @@ check_non_run_realm_dma_rejected(uint32_t endpoint_bdf,
   /*
    * Negative RYDSYL check.  The caller has stopped the TDI, so the same
    * endpoint must no longer be able to generate a D2H request that is accepted
-   * as Realm.  The setup mirrors the RUN path so the only intended behavioral
-   * difference is the TDI state.
+   * as Realm. First verify a Non-secure transfer after STOP so the endpoint
+   * holds a known payload. Then protect only the destination as Realm and
+   * check that a D2H write leaves the entire destination unchanged.
    */
   val_memory_set(&master, sizeof(master), 0);
   val_memory_set(mem_desc, sizeof(mem_desc), 0);
@@ -1136,12 +1155,12 @@ check_non_run_realm_dma_rejected(uint32_t endpoint_bdf,
     goto cleanup;
   }
 
-  if (val_add_gpt_entry_el3(buffer_src_pa, GPT_REALM))
+  if (val_add_gpt_entry_el3(buffer_src_pa, GPT_NONSECURE))
   {
     result = ACS_STATUS_ERR;
     goto cleanup;
   }
-  if (val_add_gpt_entry_el3(buffer_dst_pa, GPT_REALM))
+  if (val_add_gpt_entry_el3(buffer_dst_pa, GPT_NONSECURE))
   {
     result = ACS_STATUS_ERR;
     goto cleanup;
@@ -1156,7 +1175,7 @@ check_non_run_realm_dma_rejected(uint32_t endpoint_bdf,
   if (val_memory_map_dma_buffers_el3(buffer_va,
                                      buffer_pa,
                                      length,
-                                     REALM_PAS) != ACS_STATUS_PASS)
+                                     NONSECURE_PAS) != ACS_STATUS_PASS)
   {
     result = ACS_STATUS_ERR;
     goto cleanup;
@@ -1165,52 +1184,57 @@ check_non_run_realm_dma_rejected(uint32_t endpoint_bdf,
   if (val_memory_prepare_dma_buffers_el3(buffer_src,
                                          buffer_dst,
                                          length,
-                                         0x5Au,
-                                         0x00u) != ACS_STATUS_PASS)
+                                         RYDSYL_SRC_PATTERN,
+                                         RYDSYL_DST_PATTERN) != ACS_STATUS_PASS)
   {
     result = ACS_STATUS_ERR;
     goto cleanup;
   }
 
-  /*
-   * First try a complete to-device/from-device DMA cycle.  In non-RUN state,
-   * accepting this as a Realm transfer means the device/root path is still
-   * presenting RUN-style identity, which violates RYDSYL.
-   */
-  if (run_realm_dma_round(endpoint_bdf,
+  /* STOP may discard the RUN payload; establish a fresh permitted control. */
+  result = run_dma_round(endpoint_bdf,
                           buffer_src_pa,
                           buffer_dst_pa,
                           (uint64_t)buffer_src,
                           (uint64_t)buffer_dst,
                           length,
                           1u,
-                          0u) != ACS_STATUS_PASS)
+                          1u);
+  if (result != ACS_STATUS_PASS)
   {
-    val_print(ACS_PRINT_ERR, " RYDSYL: non-RUN Realm DMA was accepted", 0);
-    result = ACS_STATUS_FAIL;
+    val_print(ACS_PRINT_ERR, " RYDSYL: non-RUN Non-secure DMA control failed", 0);
     goto cleanup;
   }
 
   /*
-   * Also check a pure D2H write using whatever data the exerciser already has.
-   * This avoids depending only on the to-device load phase being rejected.
+   * Keep the verified device payload and the TDI in the same non-RUN state.
+   * Change only the destination's GPT ownership, then reinitialize its
+   * sentinel through the corresponding Realm EL3 mapping.
    */
-  if (val_memory_set_el3(buffer_dst, length, 0x00u))
+  if ((val_add_gpt_entry_el3(buffer_dst_pa, GPT_REALM) != 0u) ||
+      (val_smmu_gpt_invalidate_el3(&master) != 0u) ||
+      (val_memory_map_dma_buffer_el3(buffer_dst,
+                                      buffer_dst_pa,
+                                      length,
+                                      REALM_PAS) != ACS_STATUS_PASS) ||
+      (val_memory_set_el3(buffer_dst, length, RYDSYL_DST_PATTERN) != 0u))
   {
     result = ACS_STATUS_ERR;
     goto cleanup;
   }
 
-  result = run_realm_dma_round(endpoint_bdf,
-                               buffer_src_pa,
-                               buffer_dst_pa,
-                               (uint64_t)buffer_src,
-                               (uint64_t)buffer_dst,
-                               length,
-                               0u,
-                               0u);
-  if (result != ACS_STATUS_PASS)
-    val_print(ACS_PRINT_ERR, " RYDSYL: non-RUN D2H write was accepted", 0);
+  result = run_dma_round(endpoint_bdf,
+                          buffer_src_pa,
+                          buffer_dst_pa,
+                          (uint64_t)buffer_src,
+                          (uint64_t)buffer_dst,
+                          length,
+                          0u,
+                          0u);
+  if (result == ACS_STATUS_FAIL)
+    val_print(ACS_PRINT_ERR, " RYDSYL: non-RUN D2H write modified Realm memory", 0);
+  else if (result != ACS_STATUS_PASS)
+    val_print(ACS_PRINT_ERR, " RYDSYL: non-RUN D2H rejection check failed", 0);
 
 cleanup:
   if (buffer_valid != 0u)
