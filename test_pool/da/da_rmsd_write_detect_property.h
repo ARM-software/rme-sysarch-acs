@@ -31,7 +31,7 @@ pcie_cfgreg_bitfield_entry bf_info_table18[] = {
        0,                            // Bit value
        WRITE_DETECT,                // Access type: WRITE_DETECT
        "WARNING",                   // Warning message
-       "ERROR Write-detect failed for Memory Space/Bus Master" // Error message
+       "ERROR Write-detect failed for Memory Space Enable"     // Error message
     },
     // PCI Express Extended Capability Header (Bus Master Enable)
     {
@@ -45,7 +45,7 @@ pcie_cfgreg_bitfield_entry bf_info_table18[] = {
        0,                            // Bit value
        WRITE_DETECT,                // Access type: WRITE_DETECT
        "WARNING",                   // Warning message
-       "ERROR Write-detect failed for Memory Space/Bus Master" // Error message
+       "ERROR Write-detect failed for Bus Master Enable"       // Error message
     },
     // Start BIST: bit 6 of byte 0x0F, bit 30 of DWORD 0x0C
     {
@@ -61,19 +61,19 @@ pcie_cfgreg_bitfield_entry bf_info_table18[] = {
        "WARNING",                   // Warning message
        "ERROR Write-detect failed for BIST Register" // Error message
     },
-    // Base Address Registers (BAR)
+    // Base Address Register 0 address field
     {
        HEADER,                       // Part of PCIe header register
        0,                            // Capability ID for HEADER
        0,                            // Extended Capability ID (not applicable for HEADER)
-       0x10,                         // 4-byte aligned offset for Base Address Registers
+       TYPE01_BAR,                   // 4-byte aligned offset for BAR0
        RP,                           // Root Port (RP)
-       0,                            // Start bit position (Bits [31:0])
-       31,                           // End bit position (Bits [31:0])
+       4,                            // Start bit position (address field)
+       31,                           // End bit position (Bits [31:4])
        0xFFFFFFFF,                   // Bit value
        WRITE_DETECT,                // Access type: WRITE_DETECT
        "WARNING",                   // Warning message
-       "ERROR Write-detect failed for Base Address Registers" // Error message
+       "ERROR Write-detect failed for BAR0" // Error message
     },
     // Primary Bus Number
     {
@@ -129,7 +129,7 @@ pcie_cfgreg_bitfield_entry bf_info_table18[] = {
        0,                            // Bit value
        WRITE_DETECT,                // Access type: WRITE_DETECT
        "WARNING",                   // Warning message
-       "ERROR Write-detect failed for Memory Base/Memory Limit" // Error message
+       "ERROR Write-detect failed for Memory Base"              // Error message
     },
     // Memory Base/Memory Limit
     {
@@ -143,7 +143,7 @@ pcie_cfgreg_bitfield_entry bf_info_table18[] = {
        0,                            // Bit value
        WRITE_DETECT,                // Access type: WRITE_DETECT
        "WARNING",                   // Warning message
-       "ERROR Write-detect failed for Memory Base/Memory Limit" // Error message
+       "ERROR Write-detect failed for Memory Limit"             // Error message
     },
     // Prefetchable Memory Base/Prefetchable Memory Limit
     {
@@ -241,6 +241,6 @@ pcie_cfgreg_bitfield_entry bf_info_table18[] = {
        0,                            // Bit value
        WRITE_DETECT,                // Access type: WRITE_DETECT
        "WARNING",                   // Warning message
-       "ERROR Write-detect failed for BAR Size" // Error message
+       "ERROR Write-detect failed for Resizable BAR Size" // Error message
     },
 };

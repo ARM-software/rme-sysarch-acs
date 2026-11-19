@@ -31,8 +31,20 @@
 
 #define TEST_NAME "da_rmsd_write_detect_property"
 #define TEST_DESC "Check for RMSD write-detect                            "
-#define TEST_RULE "RPCRFM, RGSTJC"
+#define TEST_RULE "RPCRFM"
 
+/*
+ * Test steps:
+ * 1. Select an exerciser endpoint and its RME-DA capable Root Port.
+ * 2. Enable TDISP and skip table entries whose capability is absent.
+ * 3. Use Selective IDE stream index 1 at both ports.
+ *    Establish a fresh Secure stream and lock the TDI for each field/PAS case.
+ *    Set and verify the selected SEL_STR_LOCK through a Root-PAS mapping.
+ * 4. XOR the table-defined field using Non-secure and Secure PAS in turn.
+ * 5. Check NS/S writes make the stream Insecure and clear SEL_STR_LOCK.
+ * 6. Restore the original register value through Root PAS.
+ * 7. Release the TDI/stream and restore the original GPI and TDISP enable state.
+ */
 static
 void
 payload(void)
@@ -48,12 +60,17 @@ payload(void)
   uint32_t test_skip = 1;
   uint32_t ide_unsupported = 0;
   uint32_t stream_id;
-  uint32_t count;
+  const uint32_t stream_index = 1;
   uint32_t status;
   uint32_t table_entries;
   uint32_t rp_bdf, ep_bdf, index;
   pcie_cfgreg_bitfield_entry *bf_entry;
-  uint32_t ep_locked = 0;
+  uint32_t pas_index;
+  uint32_t cleanup_failed;
+  uint32_t stop_testing = 0;
+  uint32_t tdisp_was_enabled;
+  uint64_t cfg_pa, original_gpi;
+  const uint64_t pas_list[] = {NONSECURE_PAS, SECURE_PAS};
 
   pe_index = val_pe_get_index_mpid(val_pe_get_mpid());
   num_exercisers = val_exerciser_get_info(EXERCISER_NUM_CARDS);
@@ -94,15 +111,18 @@ payload(void)
       }
 
       /* Check if Selective IDE Stream is supported */
-      val_pcie_read_cfg(rp_bdf, ide_cap_base + IDE_CAP_REG, &reg_value);
+      if (val_pcie_read_cfg(rp_bdf, ide_cap_base + IDE_CAP_REG, &reg_value) ||
+          reg_value == PCIE_UNKNOWN_RESPONSE)
+      {
+          test_fail++;
+          continue;
+      }
       sel_ide_str_supported = (reg_value & SEL_IDE_STR_MASK) >> SEL_IDE_STR_SHIFT;
       if (!sel_ide_str_supported)
       {
           val_print(ACS_PRINT_ERR, " Selective IDE str not supported for BDF: %x", rp_bdf);
           continue;
       }
-
-      test_skip = 0;
 
       /* Check IDE Extended Capability register is present */
       if (val_pcie_find_capability(ep_bdf, PCIE_ECAP, ECID_IDE, &ide_cap_base) != PCIE_SUCCESS)
@@ -113,19 +133,32 @@ payload(void)
           continue;
       }
 
-      count = 1;
-      stream_id = val_generate_stream_id();
+      /* Save the config page protection and TDISP state for cleanup. */
+      cfg_pa = val_pcie_get_bdf_config_addr(rp_bdf);
+      if (!cfg_pa || val_get_gpt_entry_el3(cfg_pa, &original_gpi) ||
+          val_pcie_read_cfg(rp_bdf, da_cap_base + RMEDA_CTL1, &reg_value))
+      {
+          test_fail++;
+          continue;
+      }
+      tdisp_was_enabled = reg_value & 1u; /* RMEDA_CTL1.TDISP_EN */
+      /* Allow NS/S writes through GPT so the RP can detect them. */
+      if (val_add_gpt_entry_el3(cfg_pa, GPT_ANY))
+      {
+          test_fail++;
+          goto restore_gpi;
+      }
 
       if (val_pcie_enable_tdisp(rp_bdf))
       {
           val_print(ACS_PRINT_ERR, " Unable to set tdisp_en for BDF: 0x%x", rp_bdf);
           test_fail++;
-          continue;
+          goto cleanup_port;
       }
 
       for (index = 0; index < table_entries; index++)
       {
-          bf_entry = (pcie_cfgreg_bitfield_entry *)&(bf_info_table18[index]);
+          bf_entry = &bf_info_table18[index];
           val_print(ACS_PRINT_TEST, " Write-detect table entry: %d", index);
 
           /* Skip absent capabilities before establishing IDE and locking the TDI. */
@@ -151,67 +184,100 @@ payload(void)
               }
           }
 
-          /* Establish SPDM and matching EP/RP keys before enabling IDE. */
-          status = val_pcie_ide_establish(ep_bdf, rp_bdf, count, stream_id,
-                                          PCIE_CREATE_BDF_PACKED(ep_bdf));
-          if (status == ACS_STATUS_SKIP)
+          for (pas_index = 0; pas_index < sizeof(pas_list)/sizeof(pas_list[0]); pas_index++)
           {
-              ide_unsupported = 1;
-              break;
-          }
-          if (status)
-          {
-              val_print(ACS_PRINT_ERR, " Failed to establish stream for bdf: 0x%x", rp_bdf);
-              test_fail++;
-              continue;
-          }
+              val_print(ACS_PRINT_TEST, " Access PAS: 0x%lx", pas_list[pas_index]);
 
-          status = val_device_lock(ep_bdf);
-          if (status)
-          {
-              val_print(ACS_PRINT_ERR, " TDISP RUN state fail for bdf: 0x%x", rp_bdf);
-              test_fail++;
-              if (val_ide_set_sel_stream(rp_bdf, count, 0))
+              /* Each NS/S write can make the stream Insecure; start Secure for every case. */
+              stream_id = val_generate_stream_id();
+              status = val_pcie_ide_establish(ep_bdf, rp_bdf, stream_index, stream_id,
+                                              PCIE_CREATE_BDF_PACKED(ep_bdf));
+              if (status == ACS_STATUS_SKIP)
+              {
+                  ide_unsupported = 1;
+                  goto cleanup_port;
+              }
+              if (status)
+              {
+                  val_print(ACS_PRINT_ERR, " Failed to establish IDE for BDF: 0x%x", rp_bdf);
                   test_fail++;
-              if (val_ide_set_sel_stream(ep_bdf, count, 0))
+                  /* Setup attempted cleanup; stop because restored state is not guaranteed. */
+                  stop_testing = 1;
+                  goto cleanup_port;
+              }
+
+              status = val_device_lock(ep_bdf);
+              if (status)
+              {
+                  val_print(ACS_PRINT_ERR, " TDISP RUN state fail for BDF: 0x%x", ep_bdf);
                   test_fail++;
-              continue;
-          }
+                  /* The lock helper already attempted cleanup on failure. */
+                  stop_testing = 1;
+                  goto cleanup_port;
+              }
+              status = val_ide_set_sel_stream_lock(rp_bdf, stream_index, 1);
+              if (status)
+              {
+                  val_print(ACS_PRINT_ERR, " Failed to set SEL_STR_LOCK for BDF: 0x%x", rp_bdf);
+                  goto cleanup_stream;
+              }
 
-          ep_locked = 1;
+              status = val_pcie_write_detect_bitfield_check(rp_bdf, (void *)bf_entry,
+                                                            stream_index, pas_list[pas_index]);
 
-          status = val_pcie_write_detect_bitfield_check(rp_bdf, (void *)bf_entry, count);
-          if (status && (status != PCIE_CAP_NOT_FOUND))
-          {
-              val_print(ACS_PRINT_ERR, " Write detect failed for BDF: 0x%x", rp_bdf);
-              test_fail++;
-              /* Fall through to unlock before next iteration */
-          }
-
-          /* Unlock only if we actually locked */
-          if (ep_locked) {
-              if (val_device_unlock(ep_bdf) != ACS_STATUS_PASS)
+cleanup_stream:
+              /* Complete cleanup before handling the result, including a failed lock write. */
+              cleanup_failed = val_device_unlock(ep_bdf);
+              cleanup_failed |= val_ide_set_sel_stream_lock(rp_bdf, stream_index, 0);
+              if (cleanup_failed)
+              {
+                  val_print(ACS_PRINT_ERR, " IDE cleanup failed for BDF: 0x%x", rp_bdf);
                   test_fail++;
-              ep_locked = 0;
+                  stop_testing = 1;
+                  goto cleanup_port;
+              }
+
+              if (status == PCIE_CAP_NOT_FOUND)
+                  val_print(ACS_PRINT_WARN, " Write-detect entry not applicable: %d", index);
+              else if (status)
+              {
+                  val_print(ACS_PRINT_ERR, " Write detect failed for BDF: 0x%x", rp_bdf);
+                  test_fail++;
+                  /* Stop after a failed lock update or register restoration. */
+                  if (status == ACS_STATUS_ERR)
+                  {
+                      stop_testing = 1;
+                      goto cleanup_port;
+                  }
+              } else
+                  test_skip = 0;
+
           }
       }
 
-      /* Disable TDISP in RP; ensure endpoint is not left locked */
-      if (ep_locked) {
-          if (val_device_unlock(ep_bdf) != ACS_STATUS_PASS)
-              test_fail++;
-          ep_locked = 0;
-      }
-      if (val_pcie_disable_tdisp(rp_bdf))
+cleanup_port:
+      /* Leave TDISP enabled if it was already enabled before this test. */
+      if (!tdisp_was_enabled && val_pcie_disable_tdisp(rp_bdf))
+      {
           test_fail++;
+          stop_testing = 1;
+      }
+restore_gpi:
+      /* Restore the original GPT protection, including after a failed test. */
+      if (val_add_gpt_entry_el3(cfg_pa, original_gpi))
+      {
+          val_print(ACS_PRINT_ERR, " Failed to restore RP config GPI: 0x%llx", cfg_pa);
+          test_fail++;
+          break;
+      }
+      if (stop_testing)
+          break;
   }
 
-  if (ide_unsupported && !test_fail)
-      val_set_status(pe_index, "SKIP", 01);
-  else if (test_skip)
-      val_set_status(pe_index, "SKIP", 01);
-  else if (test_fail++)
+  if (test_fail)
       val_set_status(pe_index, "FAIL", 01);
+  else if (ide_unsupported || test_skip)
+      val_set_status(pe_index, "SKIP", 01);
   else
       val_set_status(pe_index, "PASS", 01);
 

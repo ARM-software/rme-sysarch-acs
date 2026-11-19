@@ -297,8 +297,12 @@ val_pcie_get_max_pasid_width(uint32_t bdf, uint32_t *max_pasid_width);
 uint32_t
 val_pcie_get_ecam_index(uint32_t bdf, uint32_t *ecam_index);
 
+/* Check NS/S write detection using the table bits; restore through Root PAS.
+ * ACS_STATUS_ERR means register restoration failed and probing must stop.
+ */
 uint32_t
-val_pcie_write_detect_bitfield_check(uint32_t bdf, uint64_t *bitfield_entry, uint32_t str_count);
+val_pcie_write_detect_bitfield_check(uint32_t bdf, uint64_t *bitfield_entry,
+                                     uint32_t ide_sel_str_cnt, uint64_t access_pas);
 
 uint32_t
 val_pcie_find_vendor_dvsec(uint32_t bdf, uint16_t vendor_id, uint16_t dvsec_id,
