@@ -99,6 +99,9 @@ restore_context_state(TEST_CONTEXT *context)
   uint32_t restore_status;
   uint32_t readback;
 
+  if (val_cda_dma_recovery_required())
+    return ACS_STATUS_ERR;
+
   if (context == NULL)
     return ACS_STATUS_ERR;
 
@@ -505,10 +508,9 @@ prepare_smmu_mapping(uint32_t endpoint_bdf,
   if (val_rlm_pgt_create(mem_desc, pgt_desc) != 0u)
     return ACS_STATUS_ERR;
 
-  val_pe_reg_write(VTTBR, pgt_desc->pgt_base);
   if (val_smmu_rlm_map_el3(master, pgt_desc) != 0u)
   {
-    (void)val_cda_release_dma_mapping(master, pgt_desc, 1u);
+    (void)val_cda_release_dma_mapping(endpoint_bdf, master, pgt_desc, 1u);
     return ACS_STATUS_ERR;
   }
 
@@ -1174,6 +1176,9 @@ exercise_rule(TEST_CONTEXT *context)
   result = ACS_STATUS_PASS;
 
 cleanup:
+  if (val_cda_quiesce_dma(context->endpoint_bdf) != ACS_STATUS_PASS)
+    return ACS_STATUS_ERR;
+
   if ((sec_sid_programmed != 0u) &&
       (val_exerciser_set_param_by_bdf(EXERCISER_SEC_SID,
                                       EXERCISER_SEC_SID_DEFAULT,
@@ -1243,8 +1248,9 @@ cleanup:
   if (pgt_desc.pgt_base != 0u)
     (void)val_add_gpt_entry_el3(pgt_desc.pgt_base, GPT_ANY);
   if ((pgt_created != 0u) &&
-      (val_cda_release_dma_mapping(&master, &pgt_desc, 1u) != ACS_STATUS_PASS))
-    result = ACS_STATUS_FAIL;
+      (val_cda_release_dma_mapping(context->endpoint_bdf,
+                                   &master, &pgt_desc, 1u) != ACS_STATUS_PASS))
+    return ACS_STATUS_ERR;
   if (smmu_enabled != 0u)
     (void)val_smmu_disable(master.smmu_index);
 

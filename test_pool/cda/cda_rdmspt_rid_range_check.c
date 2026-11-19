@@ -180,7 +180,8 @@ configure_smmu_identity_map(uint32_t endpoint_bdf,
 
   if (val_smmu_map(*master_out, pgt_desc))
   {
-    (void)val_cda_release_dma_mapping(master_out, &pgt_desc, 0u);
+    if (val_cda_release_dma_mapping(endpoint_bdf, master_out, &pgt_desc, 0u) != ACS_STATUS_PASS)
+      return ACS_STATUS_ERR;
     (void)val_smmu_disable(smmu_index);
     master_out->smmu_index = ACS_INVALID_INDEX;
     return ACS_STATUS_ERR;
@@ -521,6 +522,9 @@ verify_root_port(uint32_t root_bdf, uint32_t rmecda_cap_base)
   result = ACS_STATUS_PASS;
 
 cleanup:
+  if (val_cda_quiesce_dma(context.endpoint_bdf) != ACS_STATUS_PASS)
+    return ACS_STATUS_ERR;
+
   if (context.endpoint_bdf != ACS_INVALID_INDEX)
     (void)val_exerciser_set_param_by_bdf(CFG_TXN_ATTRIBUTES,
                                          TXN_REQ_ID_VALID,
@@ -531,8 +535,9 @@ cleanup:
     result = ACS_STATUS_FAIL;
 
   if ((pgt_created != 0u) &&
-      (val_cda_release_dma_mapping(&master, &pgt_desc, 0u) != ACS_STATUS_PASS))
-    result = ACS_STATUS_FAIL;
+      (val_cda_release_dma_mapping(context.endpoint_bdf,
+                                   &master, &pgt_desc, 0u) != ACS_STATUS_PASS))
+    return ACS_STATUS_ERR;
 
   if (smmu_active != 0u)
     (void)val_smmu_disable(master.smmu_index);
@@ -598,6 +603,9 @@ payload(void)
       skipped++;
     else
       failures++;
+
+    if (val_cda_dma_recovery_required())
+      break;
   }
 
   if ((executed == 0u) || (executed == skipped))

@@ -694,6 +694,10 @@ val_execute_module_tests(MODULE_ID_e module_id,
 
   for (i = start_enum + 1; i < end_enum; i++)
   {
+    /* An unresolved CDA DMA/detach owns resources shared with other tests. */
+    if (val_cda_dma_recovery_required())
+      return status | ACS_STATUS_ERR;
+
     entry = &g_module_test_table[module_id].entry[i];
     entry->result = ACS_STATUS_SKIP;
     entry->executed = 0u;
@@ -711,6 +715,9 @@ val_execute_module_tests(MODULE_ID_e module_id,
     entry->executed = 1u;
     status |= entry_status;
   }
+
+  if (val_cda_dma_recovery_required())
+    return status | ACS_STATUS_ERR;
 
   return status;
 }

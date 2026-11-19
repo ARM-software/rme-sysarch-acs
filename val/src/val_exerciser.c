@@ -27,6 +27,15 @@
 EXERCISER_INFO_TABLE g_exerciser_info_table;
 CXL_EXERCISER_INFO_TABLE g_cxl_exerciser_info_table;
 
+/* Keep unresolved commands across helper returns, including ATC DMA. Completed
+ * commands need no further BAR access, which matters after TDISP error/reset.
+ * Exerciser operations are synchronous and issued by one PE at a time.
+ */
+static struct {
+    uint32_t bdf;
+    uint32_t pending;
+} g_dma_commands[2u * MAX_EXERCISER_CARDS];
+
 extern uint32_t pcie_bdf_table_list_flag;
 
 /**
@@ -352,13 +361,69 @@ val_exerciser_init_by_bdf(uint32_t bdf)
 **/
 uint32_t val_exerciser_ops(EXERCISER_OPS ops, uint64_t param, uint32_t instance)
 {
-    return pal_exerciser_ops(ops, param, g_exerciser_info_table.e_info[instance].bdf);
+    return val_exerciser_ops_by_bdf(ops, param,
+                                    g_exerciser_info_table.e_info[instance].bdf);
 }
 
 uint32_t
 val_exerciser_ops_by_bdf(EXERCISER_OPS ops, uint64_t param, uint32_t bdf)
 {
-    return pal_exerciser_ops(ops, param, bdf);
+    uint32_t index;
+    uint32_t slot = 2u * MAX_EXERCISER_CARDS;
+    uint32_t status;
+
+    if ((ops != START_DMA) && (ops != DMA_WAIT))
+        return pal_exerciser_ops(ops, param, bdf);
+
+    for (index = 0u; index < 2u * MAX_EXERCISER_CARDS; ++index)
+    {
+        if (g_dma_commands[index].pending && g_dma_commands[index].bdf == bdf)
+        {
+            slot = index;
+            break;
+        }
+        if (!g_dma_commands[index].pending)
+            slot = index;
+    }
+    if (slot == 2u * MAX_EXERCISER_CARDS)
+        return EXERCISER_DMA_BUSY;
+
+    /* Never replace an unresolved command with another START. */
+    if ((ops == START_DMA) && g_dma_commands[slot].pending)
+        return EXERCISER_DMA_BUSY;
+
+    g_dma_commands[slot].bdf = bdf;
+    g_dma_commands[slot].pending = 1u;
+    status = pal_exerciser_ops(ops, param, bdf);
+    /* PAL returns hardware status only after the trigger clears. Range and
+     * reserved results still fail the test, but no longer own DMA resources.
+     */
+    if (status <= EXERCISER_DMA_RESERVED)
+        g_dma_commands[slot].pending = 0u;
+    return status;
+}
+
+/** Drain an unresolved DMA without changing the original test result. */
+uint32_t
+val_exerciser_quiesce_dma_by_bdf(uint32_t bdf)
+{
+    uint32_t index;
+    uint32_t status;
+
+    for (index = 0u; index < 2u * MAX_EXERCISER_CARDS; ++index)
+    {
+        if (!g_dma_commands[index].pending || g_dma_commands[index].bdf != bdf)
+            continue;
+
+        status = val_exerciser_ops_by_bdf(DMA_WAIT, 0u, bdf);
+        if (status <= EXERCISER_DMA_RESERVED)
+            return ACS_STATUS_PASS;
+
+        val_print(ACS_PRINT_ERR, " DMA remains unresolved for BDF 0x%x", bdf);
+        val_print(ACS_PRINT_ERR, " DMA_WAIT status 0x%x", status);
+        return ACS_STATUS_ERR;
+    }
+    return ACS_STATUS_PASS;
 }
 
 /** Start a new exerciser transaction-monitor capture. */

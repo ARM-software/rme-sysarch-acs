@@ -826,6 +826,9 @@ exercise_rule(VAL_CDA_DCM_WINDOW_CONTEXT *context)
   result = status;
 
 cleanup:
+  if (val_cda_quiesce_dma(context->endpoint_bdf) != ACS_STATUS_PASS)
+    return ACS_STATUS_ERR;
+
   /* Recover the endpoint before using its exerciser control interface. */
   if (stop_realm_link(context, &link) != ACS_STATUS_PASS)
     result = ACS_STATUS_FAIL;
@@ -893,8 +896,9 @@ cleanup:
     result = ACS_STATUS_FAIL;
 
   if ((pgt_created != 0u) &&
-      (val_cda_release_dma_mapping(&master, &pgt_desc, 1u) != ACS_STATUS_PASS))
-    result = ACS_STATUS_FAIL;
+      (val_cda_release_dma_mapping(context->endpoint_bdf,
+                                   &master, &pgt_desc, 1u) != ACS_STATUS_PASS))
+    return ACS_STATUS_ERR;
   if (smmu_enabled != 0u)
     (void)val_smmu_disable(master.smmu_index);
 

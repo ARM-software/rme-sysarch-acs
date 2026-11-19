@@ -39,6 +39,41 @@
 #define RMECDA_CTL4_RID_BASE_SHIFT        8u
 #define RMECDA_CTL4_RID_BASE_MASK         (0xFFFFu << RMECDA_CTL4_RID_BASE_SHIFT)
 #define RMECDA_CTL4_RID_RANGE_VALID_MASK  0x1u
+
+static uint32_t g_cda_dma_recovery_required;
+
+uint32_t
+val_cda_dma_recovery_required(void)
+{
+  return g_cda_dma_recovery_required;
+}
+
+/* Blocking new bus-master traffic does not drain an in-flight transaction.
+ * Keep DMA buffers, translations and access policy until a platform reset.
+ */
+void
+val_cda_retain_dma_state(uint32_t endpoint_bdf)
+{
+  g_cda_dma_recovery_required = 1u;
+  val_pcie_disable_bme(endpoint_bdf);
+  val_print(ACS_PRINT_ERR, " CDA: retaining DMA resources for BDF 0x%x", endpoint_bdf);
+  val_print(ACS_PRINT_ERR,
+            " CDA: aborting further tests; reset the system before rerunning ACS", 0);
+}
+
+uint32_t
+val_cda_quiesce_dma(uint32_t endpoint_bdf)
+{
+  if (val_cda_dma_recovery_required())
+    return ACS_STATUS_ERR;
+
+  if (val_exerciser_quiesce_dma_by_bdf(endpoint_bdf) != ACS_STATUS_PASS)
+  {
+    val_cda_retain_dma_state(endpoint_bdf);
+    return ACS_STATUS_ERR;
+  }
+  return ACS_STATUS_PASS;
+}
 /**
   @brief  Attempt an attributed, permission-checked TDI snoop request.
 
@@ -363,10 +398,11 @@ val_cda_prepare_realm_dma_mapping(uint32_t endpoint_bdf,
     return ACS_STATUS_ERR;
   }
 
-  val_pe_reg_write(VTTBR, pgt_desc->pgt_base);
+  /* The SMMU consumes pgt_desc directly; leave the PE's VTTBR unchanged. */
   if (val_smmu_rlm_map_el3(master, pgt_desc) != 0u)
   {
-    (void)val_cda_release_dma_mapping(master, pgt_desc, 1u);
+    if (val_cda_release_dma_mapping(endpoint_bdf, master, pgt_desc, 1u) != ACS_STATUS_PASS)
+      return ACS_STATUS_ERR;
     (void)val_smmu_disable(smmu_index);
     master->smmu_index = ACS_INVALID_INDEX;
     return ACS_STATUS_ERR;
@@ -381,30 +417,42 @@ val_cda_prepare_realm_dma_mapping(uint32_t endpoint_bdf,
  * retire cached descriptors when a later test re-enables the SMMU.
  */
 uint32_t
-val_cda_release_dma_mapping(smmu_master_attributes_t *master,
+val_cda_release_dma_mapping(uint32_t endpoint_bdf, smmu_master_attributes_t *master,
                              pgt_descriptor_t *pgt_desc, uint32_t realm)
 {
   uint32_t status;
 
-  if (master == NULL || pgt_desc == NULL)
+  if (val_cda_quiesce_dma(endpoint_bdf) != ACS_STATUS_PASS)
     return ACS_STATUS_ERR;
+  if (master == NULL || pgt_desc == NULL)
+  {
+    val_cda_retain_dma_state(endpoint_bdf);
+    return ACS_STATUS_ERR;
+  }
   if (pgt_desc->pgt_base == 0u)
     return ACS_STATUS_PASS;
   if (master->smmu_index == ACS_INVALID_INDEX)
+  {
+    val_cda_retain_dma_state(endpoint_bdf);
     return ACS_STATUS_ERR;
+  }
 
   status = realm ? val_smmu_rlm_unmap_el3(master) : val_smmu_unmap(*master);
   if (status != 0u)
   {
     val_print(ACS_PRINT_ERR, " CDA: retaining DMA tables; detach failed for SID 0x%x",
               master->streamid);
+    val_cda_retain_dma_state(endpoint_bdf);
     return ACS_STATUS_ERR;
   }
 
   if (realm)
   {
     if (val_rlm_pgt_destroy(pgt_desc) != 0u)
+    {
+      val_cda_retain_dma_state(endpoint_bdf);
       return ACS_STATUS_ERR;
+    }
   }
   else
     val_pgt_destroy(*pgt_desc);
@@ -548,6 +596,9 @@ val_cda_restore_dcm_window(VAL_CDA_DCM_WINDOW_CONTEXT *context)
 {
   uint32_t restore_status;
   uint32_t readback;
+
+  if (val_cda_dma_recovery_required())
+    return ACS_STATUS_ERR;
 
   if (context == NULL)
     return ACS_STATUS_ERR;

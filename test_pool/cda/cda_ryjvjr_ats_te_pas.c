@@ -259,7 +259,8 @@ check_smmu_xt_support(uint32_t smmu_index)
 }
 
 static uint32_t
-install_pas_mappings(const smmu_master_attributes_t *master,
+install_pas_mappings(uint32_t endpoint_bdf,
+                     const smmu_master_attributes_t *master,
                      uint64_t ns_iova,
                      uint64_t ns_pa,
                      uint64_t realm_iova,
@@ -315,10 +316,9 @@ install_pas_mappings(const smmu_master_attributes_t *master,
   if (val_rlm_pgt_create(mem_desc, pgt_desc) != 0u)
     return ACS_STATUS_ERR;
 
-  val_pe_reg_write(VTTBR, pgt_desc->pgt_base);
   if (val_smmu_rlm_map_el3((smmu_master_attributes_t *)master, pgt_desc) != 0u)
   {
-    (void)val_cda_release_dma_mapping((smmu_master_attributes_t *)master,
+    (void)val_cda_release_dma_mapping(endpoint_bdf, (smmu_master_attributes_t *)master,
                                        pgt_desc, 1u);
     return ACS_STATUS_ERR;
   }
@@ -408,13 +408,13 @@ exercise_rule(const RYJVJR_DEVICE_CONTEXT *device)
   uint32_t root_cda_configured;
   uint32_t root_rid_saved;
   uint32_t smmu_enabled;
-  uint32_t pgt_created;
   uint32_t ns_gpt_set;
   uint32_t realm_gpt_set;
   uint32_t ns_dpt_set;
   uint32_t realm_dpt_set;
   uint32_t result;
   uint32_t status;
+  uint32_t cleanup_status;
 
   if (device == NULL)
     return ACS_STATUS_ERR;
@@ -426,11 +426,12 @@ exercise_rule(const RYJVJR_DEVICE_CONTEXT *device)
   master.smmu_index = ACS_INVALID_INDEX;
 
   buffer = NULL;
+  ns_pa = 0u;
+  realm_pa = 0u;
   ats_enabled = 0u;
   root_cda_configured = 0u;
   root_rid_saved = 0u;
   smmu_enabled = 0u;
-  pgt_created = 0u;
   ns_gpt_set = 0u;
   realm_gpt_set = 0u;
   ns_dpt_set = 0u;
@@ -501,6 +502,7 @@ exercise_rule(const RYJVJR_DEVICE_CONTEXT *device)
   }
 
   /* Permit Realm device-to-host requests over the protected link. */
+  root_cda_configured = 1u;
   if (val_cda_set_link_stream_lock(rmecda_cfg_va,
                                    device->rmecda_cap_base,
                                    rmecda_ctl1_orig | RMECDA_CTL1_TDISP_EN_MASK,
@@ -509,7 +511,6 @@ exercise_rule(const RYJVJR_DEVICE_CONTEXT *device)
     result = ACS_STATUS_ERR;
     goto cleanup;
   }
-  root_cda_configured = 1u;
 
   buffer = (uint8_t *)val_memory_alloc_pages(2u);
   if (buffer == NULL)
@@ -584,7 +585,7 @@ exercise_rule(const RYJVJR_DEVICE_CONTEXT *device)
   }
 
   /* Install both IOVA mappings into the endpoint's Realm stage-2 context. */
-  status = install_pas_mappings(&master,
+  status = install_pas_mappings(device->endpoint_bdf, &master,
                                 ns_iova,
                                 ns_pa,
                                 realm_iova,
@@ -596,7 +597,6 @@ exercise_rule(const RYJVJR_DEVICE_CONTEXT *device)
     result = status;
     goto cleanup;
   }
-  pgt_created = 1u;
 
   /* Enter TDISP RUN and establish IDE before emitting Realm traffic. */
   status = start_realm_link(device, &link);
@@ -647,51 +647,72 @@ exercise_rule(const RYJVJR_DEVICE_CONTEXT *device)
   result = ACS_STATUS_PASS;
 
 cleanup:
+  /* Quiesce failure blocks bus mastering and aborts subsequent tests. Keep
+   * the link, permissions, mappings and buffers intact until platform reset:
+   * changing them cannot safely recover an in-flight request.
+   */
+  if (val_cda_quiesce_dma(device->endpoint_bdf) != ACS_STATUS_PASS)
+    return ACS_STATUS_ERR;
+
+  cleanup_status = ACS_STATUS_PASS;
+
   /* Do not leave Realm ATS attributes or a cached translation in the endpoint. */
-  (void)val_exerciser_set_param_by_bdf(EXERCISER_ATS_REQUEST_ATTRIBUTES,
-                                       0u,
-                                       0u,
-                                       device->endpoint_bdf);
-  (void)val_exerciser_ops_by_bdf(ATS_INV_CACHE, 0u, device->endpoint_bdf);
+  if (val_exerciser_set_param_by_bdf(EXERCISER_ATS_REQUEST_ATTRIBUTES,
+                                      0u, 0u, device->endpoint_bdf) != 0u)
+    cleanup_status = ACS_STATUS_ERR;
+  if (val_exerciser_ops_by_bdf(ATS_INV_CACHE, 0u, device->endpoint_bdf) != 0u)
+    cleanup_status = ACS_STATUS_ERR;
 
   if (stop_realm_link(device, &link) != ACS_STATUS_PASS)
-    result = ACS_STATUS_FAIL;
+    cleanup_status = ACS_STATUS_ERR;
+
+  /* Detach before relaxing permissions or freeing pages, including a table
+   * left by partial setup. On failure, retain DMA resources but still restore
+   * independent endpoint/root-port controls now that DMA has been drained.
+   */
+  if (pgt_desc.pgt_base != 0u)
+  {
+    if ((val_add_gpt_entry_el3(pgt_desc.pgt_base, GPT_ANY) != 0u) ||
+        (val_cda_release_dma_mapping(device->endpoint_bdf,
+                                      &master, &pgt_desc, 1u) != ACS_STATUS_PASS))
+    {
+      cleanup_status = ACS_STATUS_ERR;
+      if (!val_cda_dma_recovery_required())
+        val_cda_retain_dma_state(device->endpoint_bdf);
+      goto restore_device_state;
+    }
+  }
 
   /* Restore permissive DPT entries before returning ownership of the pages. */
   if ((ns_dpt_set != 0u) || (realm_dpt_set != 0u))
   {
-    if (ns_dpt_set != 0u)
-      (void)val_dpt_add_entry(ns_pa,
-                              (((uint64_t)master.smmu_index << 32) |
-                               DPT_RDWR_ACCESS_ENTRY));
-    if (realm_dpt_set != 0u)
-      (void)val_dpt_add_entry(realm_pa,
-                              (((uint64_t)master.smmu_index << 32) |
-                               DPT_RDWR_ACCESS_ENTRY));
-    (void)val_dpt_invalidate_all(master.smmu_index);
+    if ((ns_dpt_set != 0u) &&
+        (val_dpt_add_entry(ns_pa, (((uint64_t)master.smmu_index << 32) |
+                                  DPT_RDWR_ACCESS_ENTRY)) != 0u))
+      cleanup_status = ACS_STATUS_ERR;
+    if ((realm_dpt_set != 0u) &&
+        (val_dpt_add_entry(realm_pa, (((uint64_t)master.smmu_index << 32) |
+                                     DPT_RDWR_ACCESS_ENTRY)) != 0u))
+      cleanup_status = ACS_STATUS_ERR;
+    if (val_dpt_invalidate_all(master.smmu_index) != 0u)
+      cleanup_status = ACS_STATUS_ERR;
   }
 
   if (val_smmu_restore_dpt_coverage(&dpt_cfg_state) != ACS_STATUS_PASS)
-    result = ACS_STATUS_FAIL;
+    cleanup_status = ACS_STATUS_ERR;
 
-  if (pgt_desc.pgt_base != 0u)
-    (void)val_add_gpt_entry_el3(pgt_desc.pgt_base, GPT_ANY);
-
-  if ((pgt_created != 0u) &&
-      (val_cda_release_dma_mapping(&master, &pgt_desc, 1u) != ACS_STATUS_PASS))
-    result = ACS_STATUS_FAIL;
-
-  if (smmu_enabled != 0u)
-    (void)val_smmu_disable(master.smmu_index);
+  if ((smmu_enabled != 0u) && (val_smmu_disable(master.smmu_index) != 0u))
+    cleanup_status = ACS_STATUS_ERR;
 
   if ((realm_gpt_set != 0u) && (val_add_gpt_entry_el3(realm_pa, GPT_ANY) != 0u))
-    result = ACS_STATUS_FAIL;
+    cleanup_status = ACS_STATUS_ERR;
   if ((ns_gpt_set != 0u) && (val_add_gpt_entry_el3(ns_pa, GPT_ANY) != 0u))
-    result = ACS_STATUS_FAIL;
+    cleanup_status = ACS_STATUS_ERR;
 
-  if (buffer != NULL)
+  if ((buffer != NULL) && (cleanup_status == ACS_STATUS_PASS))
     val_memory_free_pages(buffer, 2u);
 
+restore_device_state:
   if (ats_enabled != 0u)
     val_pcie_write_cfg(device->endpoint_bdf,
                        ats_cap_base + ATS_CTRL,
@@ -705,7 +726,7 @@ cleanup:
           device->rmecda_cap_base,
           rmecda_ctl1_orig,
           (rmecda_ctl1_orig & RMECDA_CTL1_LINK_LOCK_MASK) != 0u) != ACS_STATUS_PASS)
-      result = ACS_STATUS_FAIL;
+      cleanup_status = ACS_STATUS_ERR;
   }
 
   if (root_rid_saved != 0u)
@@ -717,7 +738,14 @@ cleanup:
                                   (rmecda_ctl4_orig >> 8) & 0xFFFFu,
                                   (rmecda_ctl3_orig >> 8) & 0xFFFFu,
                                   rmecda_ctl4_orig & 0x1u) != ACS_STATUS_PASS)
-      result = ACS_STATUS_FAIL;
+      cleanup_status = ACS_STATUS_ERR;
+  }
+
+  if (cleanup_status != ACS_STATUS_PASS)
+  {
+    if (!val_cda_dma_recovery_required())
+      val_cda_retain_dma_state(device->endpoint_bdf);
+    result = ACS_STATUS_ERR;
   }
 
   return result;

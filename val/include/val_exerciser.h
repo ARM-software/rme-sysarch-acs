@@ -168,6 +168,7 @@ uint32_t val_exerciser_set_state(EXERCISER_STATE state, uint64_t *value, uint32_
 uint32_t val_exerciser_get_state(EXERCISER_STATE *state, uint32_t instance);
 uint32_t val_exerciser_ops(EXERCISER_OPS ops, uint64_t param, uint32_t instance);
 uint32_t val_exerciser_ops_by_bdf(EXERCISER_OPS ops, uint64_t param, uint32_t bdf);
+uint32_t val_exerciser_quiesce_dma_by_bdf(uint32_t bdf);
 uint32_t val_exerciser_start_transaction_monitor_by_bdf(uint32_t bdf);
 uint32_t val_exerciser_stop_transaction_monitor_by_bdf(uint32_t bdf);
 uint32_t val_exerciser_get_transaction_record_by_bdf(

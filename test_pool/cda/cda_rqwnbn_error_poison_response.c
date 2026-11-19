@@ -88,6 +88,9 @@ restore_context_state(TEST_CONTEXT *context)
   uint32_t restore_status;
   uint32_t readback;
 
+  if (val_cda_dma_recovery_required())
+    return ACS_STATUS_ERR;
+
   if (context == NULL)
     return ACS_STATUS_ERR;
 
@@ -913,6 +916,9 @@ exercise_rule(TEST_CONTEXT *context)
   result = ACS_STATUS_PASS;
 
 cleanup:
+  if (val_cda_quiesce_dma(context->endpoint_bdf) != ACS_STATUS_PASS)
+    return ACS_STATUS_ERR;
+
   if (context->aer_offset != 0u)
     val_cxl_aer_clear(context->root_bdf, context->aer_offset);
 
@@ -1024,8 +1030,9 @@ cleanup:
     result = ACS_STATUS_FAIL;
 
   if ((pgt_created != 0u) &&
-      (val_cda_release_dma_mapping(&master, &pgt_desc, 1u) != ACS_STATUS_PASS))
-    result = ACS_STATUS_FAIL;
+      (val_cda_release_dma_mapping(context->endpoint_bdf,
+                                   &master, &pgt_desc, 1u) != ACS_STATUS_PASS))
+    return ACS_STATUS_ERR;
   if (smmu_enabled != 0u)
     (void)val_smmu_disable(master.smmu_index);
 

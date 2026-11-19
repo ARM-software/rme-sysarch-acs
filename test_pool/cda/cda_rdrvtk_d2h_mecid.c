@@ -190,7 +190,6 @@ configure_realm_smmu(uint32_t endpoint_bdf,
   uint32_t device_id;
   uint32_t its_id;
   uint32_t smmu_index;
-  uint64_t vttbr_orig;
 
   if ((source_pa == 0u) || (destination_pa == 0u) || (dcm_base == 0u) ||
       (verify_pa == 0u) || (page_size == 0u) || (master == NULL) ||
@@ -271,15 +270,9 @@ configure_realm_smmu(uint32_t endpoint_bdf,
   if (val_rlm_configure_mecid(VAL_GMECID) != 0u)
     goto setup_error_with_pgt;
 
-  vttbr_orig = val_pe_reg_read(VTTBR);
-  val_pe_reg_write(VTTBR, pgt_desc->pgt_base);
   master->stage2 = 1u;
   if (val_smmu_rlm_map_el3(master, pgt_desc) != 0u)
-  {
-    val_pe_reg_write(VTTBR, vttbr_orig);
     goto setup_error_with_pgt;
-  }
-  val_pe_reg_write(VTTBR, vttbr_orig);
 
   /* Program MECID after the map has installed the Realm STE. */
   if (val_smmu_rlm_configure_mecid(master, RDRVTK_ALLOWED_MECID) != 0u)
@@ -290,10 +283,14 @@ configure_realm_smmu(uint32_t endpoint_bdf,
   return ACS_STATUS_PASS;
 
 setup_error_with_pgt:
-  (void)val_smmu_disable(smmu_index);
-  (void)val_rlm_configure_mecid(RDRVTK_ALLOWED_MECID);
-  (void)val_cda_release_dma_mapping(master, pgt_desc, 1u);
+  if (val_rlm_configure_mecid(RDRVTK_ALLOWED_MECID) != 0u)
+    val_cda_retain_dma_state(endpoint_bdf);
+  else
+    (void)val_cda_release_dma_mapping(endpoint_bdf, master, pgt_desc, 1u);
   (void)val_rlm_configure_mecid(VAL_GMECID);
+  if (val_cda_dma_recovery_required())
+    return ACS_STATUS_ERR;
+  (void)val_smmu_disable(smmu_index);
   master->smmu_index = ACS_INVALID_INDEX;
   return ACS_STATUS_ERR;
 setup_error:
@@ -1151,6 +1148,12 @@ exercise_rule(VAL_CDA_DCM_WINDOW_CONTEXT *context)
   result = ACS_STATUS_PASS;
 
 cleanup:
+  if (val_cda_quiesce_dma(context->endpoint_bdf) != ACS_STATUS_PASS)
+  {
+    (void)val_rlm_configure_mecid(VAL_GMECID);
+    return ACS_STATUS_ERR;
+  }
+
   if (response_cmd_supported != 0u)
     (void)val_cxl_exerciser_set_snoop_response_mecid(context->endpoint_bdf,
                                                       0u,
@@ -1211,20 +1214,22 @@ cleanup:
 
   if (smmu_ready != 0u)
   {
-    (void)val_smmu_disable(master.smmu_index);
     if (val_rlm_configure_mecid(RDRVTK_ALLOWED_MECID) != 0u)
-      result = ACS_STATUS_FAIL;
+      val_cda_retain_dma_state(context->endpoint_bdf);
     else
     {
       pe_mecid_selected = 1u;
-      if (val_cda_release_dma_mapping(&master, &pgt_desc, 1u) != ACS_STATUS_PASS)
-        result = ACS_STATUS_FAIL;
+      (void)val_cda_release_dma_mapping(context->endpoint_bdf, &master, &pgt_desc, 1u);
     }
 
     if (val_rlm_configure_mecid(VAL_GMECID) != 0u)
       result = ACS_STATUS_FAIL;
     else
       pe_mecid_selected = 0u;
+
+    if (val_cda_dma_recovery_required())
+      return ACS_STATUS_ERR;
+    (void)val_smmu_disable(master.smmu_index);
   }
   else if ((pe_mecid_selected != 0u) &&
            (val_rlm_configure_mecid(VAL_GMECID) != 0u))
