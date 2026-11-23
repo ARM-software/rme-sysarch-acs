@@ -167,7 +167,7 @@ payload(void)
 {
   uint32_t pe_index = val_pe_get_index_mpid(val_pe_get_mpid());
   uint32_t instance, num_exercisers, bdf, rp_bdf, da_cap_base;
-  uint32_t case_index, status;
+  uint32_t case_index, status, dp_type;
   uint32_t test_fail = 0, tests_executed = 0, test_skip = 0;
   uint64_t bar_base;
   const uint64_t pas_list[] = {NONSECURE_PAS, SECURE_PAS, ROOT_PAS, REALM_PAS};
@@ -184,7 +184,8 @@ payload(void)
       if (val_exerciser_init(instance))
           continue;
       bdf = val_exerciser_get_bdf(instance);
-      if (val_pcie_device_port_type(bdf) != EP)
+      dp_type = val_pcie_device_port_type(bdf);
+      if (dp_type != EP && dp_type != iEP_EP)
           continue;
       bar_base = 0;
       val_pcie_get_mmio_bar(bdf, &bar_base);

@@ -51,7 +51,7 @@ payload()
       bdf = bdf_tbl_ptr->device[tbl_index++].bdf;
       dp_type = val_pcie_device_port_type(bdf);
 
-      if (dp_type != RP)
+      if (dp_type != RP && dp_type != iEP_RP)
           continue;
 
       test_skip = 0;

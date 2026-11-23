@@ -60,7 +60,8 @@ void payload(void)
   for (src = 0; src < NUM_PAS; src++) {
       /* Keep earlier source-PAS iterations from leaving cached aliases of this PA. */
       PA = val_get_free_pa(size, size);
-      if (PA == 0) {
+      /* val_get_free_pa() returns 1 on allocation/setup failure. */
+      if (PA == 1) {
           val_print(ACS_PRINT_ERR, " Failed to allocate test PA", 0);
           val_set_status(index, "FAIL", 01);
           return;

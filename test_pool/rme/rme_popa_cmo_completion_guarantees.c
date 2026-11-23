@@ -65,6 +65,11 @@ uint32_t run_popa_completion_cross_pas_check(void)
 
   size = val_get_min_tg();
   PA = val_get_free_pa(size, size);
+  /* Reject the allocator's failure sentinel before GPT or MMU setup. */
+  if (PA == 1) {
+      val_print(ACS_PRINT_ERR, " Failed to allocate test PA", 0);
+      return 20;
+  }
   VA_S = val_get_free_va(size);
   VA_NS = val_get_free_va(size);
   data3 = RANDOM_DATA_2;
