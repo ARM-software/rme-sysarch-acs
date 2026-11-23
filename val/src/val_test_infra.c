@@ -467,10 +467,6 @@ MODULE_TEST_DISPATCHER_s g_module_test_table[MODULE_SENTINEL] = {
         .entry_fn = rme_data_encryption_beyond_popa_entry,
         .test_text = "rme_data_encryption_beyond_popa",
       },
-      [RME_ENTRY_RME_DATA_ENCRYPTION_WITH_DIFFERENT_TWEAK_ENTRY] = {
-        .entry_fn = rme_data_encryption_with_different_tweak_entry,
-        .test_text = "rme_data_encryption_with_different_tweak",
-      },
       [RME_ENTRY_RME_ENCRYPTION_FOR_ALL_PAS_EXCEPT_NS_ENTRY] = {
         .entry_fn = rme_encryption_for_all_pas_except_ns_entry,
         .test_text = "rme_encryption_for_all_pas_except_ns",

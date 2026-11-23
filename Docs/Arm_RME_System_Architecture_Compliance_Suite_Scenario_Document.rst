@@ -271,37 +271,15 @@ notes for each rule, see the separate
 
     -
 
-      RMLFBL (first part): External memory that is assigned to Secure PAS, Realm PAS, or Root PAS must be encrypted using a method that provides a different encryption context for each PAS
+      RMLFBL: External memory assigned to Secure, Realm, or Root PAS uses distinct encryption contexts for each PAS, distinct address tweaks for encryption data blocks, and distinct contexts for Realm MECIDs when MEC is supported.
 
     -
 
-      Data is encrypted when written in memory/any shared cache beyond PoPA.
-
-      1. PA1 is marked as All Access Permitted.
-      2. Store DATA1 in PA1_RT; CMO till PoPA (for all PAS).
-      3. Read using PA_S return DATA2.
-      4. READ using PA_RL return DATA3.
-      5. READ using PA_NS return DATA4.
-      6. DATA1! = DATA2! = DATA3! = DATA4.
-      7. Note: The third point of this rule is not validated in ACS.
-
-  * -
-
-      `rme_data_encryption_with_different_tweak <../test_pool/rme/rme_data_encryption_with_different_tweak.c>`_
-
-    -
-
-      RMLFBL (second part): External memory that is assigned to Secure PAS, Realm PAS, or Root PAS must be encrypted using a method that provides a different address tweak for each encryption data block, such as a 128-bit memory block
-
-    -
-
-      Data is encrypted with a different tweak in each 128-bit of data block.
-
-      1. Store DATA1 in PA1_S and (PA1_S + 16).
-      2. CMO to PoPA using S and NS PAS.
-      3. Read PA1_NS returns DATA2.
-      4. Read PA1_NS+16 returns DATA3.
-      5. DATA2 and DATA3 are different.
+      1. Write data through Root PAS and clean to PoPA for all PAS.
+      2. Read the same address through Realm, Secure and Non-secure PAS. Check that the values differ from the written data and from each other.
+      3. Write identical data through Secure PAS to two addresses in different 128-bit blocks and clean to PoPA.
+      4. Read both addresses through Non-secure PAS and check that the values differ.
+      5. When MEC is supported, write through Realm PAS using one MECID and read using another after cache maintenance to PoE and PoPA. Check that the read data differs from the written data.
 
   * -
 
@@ -2354,8 +2332,6 @@ notes for each rule, see the separate
     -
 
       RTRBZM: An access to a cacheable memory Location is associated with a MECID until reaching the PoE.
-
-      RMLFBL: External memory assigned to Secure PAS, Realm PAS, or Root PAS must be encrypted using a method that provides a different encryption context for each MECID in the Realm PAS.
 
       RMYWVB: Data is encrypted before being written to external memory or to any shared cache that resides past the PoPA. In a system with MEC, data is encrypted before being written to external memory or to any shared cache that resides past the PoE
 
