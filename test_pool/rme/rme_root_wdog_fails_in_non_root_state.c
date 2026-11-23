@@ -249,9 +249,10 @@ static uint32_t run_non_root_pas_access_check(void)
    * Require a same-EL data read abort: GPF or synchronous external abort.
    * Reject translation/alignment faults, table walks and cache maintenance faults;
    * these do not demonstrate denial of the watchdog register read.
+   * Allow FnV: an unavailable fault address does not invalidate the abort.
    */
   if (VAL_EXTRACT_BITS(esr, 26, 31) != 0x25 ||
-      (esr & ((1U << 6) | (1U << 7) | (1U << 8) | (1U << 10))) ||
+      (esr & ((1U << 6) | (1U << 7) | (1U << 8))) ||
       ((esr & 0x3F) != 0x28 && (esr & 0x3F) != 0x10))
   {
     val_print(ACS_PRINT_ERR, " Unexpected NS watchdog access ESR: 0x%lx", esr);

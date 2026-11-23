@@ -42,9 +42,9 @@ static uint64_t snoop_size;
  * 4. Verify Root, Realm and Secure aliases do not observe the Non-secure
  *    cached data.
  * 5. Mark PA2 as all-access permitted in GPT.
- * 6. On PE0, map PA2 as cacheable/shareable Root PAS and cache a new value.
- * 7. On PE1, map PA2 as cacheable/shareable Realm PAS and verify it does not
- *    observe PE0's Root PAS cached update through snoop.
+ * 6. On the calling PE, map PA2 as cacheable/shareable Root PAS and cache a new value.
+ * 7. On a different PE, map PA2 as cacheable/shareable Realm PAS and verify it
+ *    does not observe the caller's Root PAS cached update through snoop.
  *
  * Note: The snoop check assumes that only the test PA is mapped cacheable.
  * Other regions such as .code, .data and .bss must remain non-cacheable or
@@ -221,11 +221,11 @@ snoop_filter_payload2(void)
 }
 
 static uint32_t
-run_snoop_pa_compare_check(void)
+run_snoop_pa_compare_check(uint32_t sec_index)
 {
   uint32_t my_index = val_pe_get_index_mpid(val_pe_get_mpid());
-  uint32_t timeout, sec_index = 1;
-  uint64_t pe2_data, pe2_data_aux, attr, va1;
+  uint32_t timeout;
+  uint64_t attr, va1;
 
   snoop_size = val_get_min_tg();
   snoop_pa = val_get_free_pa(snoop_size, snoop_size);
@@ -288,23 +288,22 @@ run_snoop_pa_compare_check(void)
   }
 
   timeout = TIMEOUT_MEDIUM;
+  val_set_status(sec_index, "PENDING", 0);
   val_execute_on_pe(sec_index, snoop_filter_payload2, 0);
-  while ((--timeout) && (IS_RESULT_PENDING(val_get_status(sec_index)))) {
-  }
+  while (timeout && IS_RESULT_PENDING(val_get_status(sec_index)))
+    timeout--;
 
-  if (!timeout)
+  if (IS_RESULT_PENDING(val_get_status(sec_index)))
   {
     val_print(ACS_PRINT_ERR, " **Timed out** for PE index = %d", sec_index);
     val_set_status(sec_index, "FAIL", 18);
+    val_set_status(my_index, "FAIL", 18);
     return ACS_STATUS_FAIL;
   }
 
-  if (IS_TEST_FAIL(val_get_status(sec_index)))
+  if (!IS_TEST_PASS(val_get_status(sec_index)))
   {
-    val_get_test_data(sec_index, &pe2_data, &pe2_data_aux);
-    val_print(ACS_PRINT_ERR, " The data read in PE2 is 0x%x", pe2_data);
-    val_print(ACS_PRINT_ERR, " which is same as the data stored in PE1, ", 0);
-    val_print(ACS_PRINT_ERR, " 0x%x", DATA_2);
+    val_print(ACS_PRINT_ERR, " Snoop comparison did not pass on PE index = %d", sec_index);
     val_set_status(my_index, "FAIL", 19);
     return ACS_STATUS_FAIL;
   }
@@ -314,14 +313,14 @@ run_snoop_pa_compare_check(void)
 
 static
 void
-payload(void)
+payload(uint32_t sec_index)
 {
   uint32_t index = val_pe_get_index_mpid(val_pe_get_mpid());
 
   if (run_same_pe_pa_compare_check() != ACS_STATUS_PASS)
       return;
 
-  if (run_snoop_pa_compare_check() != ACS_STATUS_PASS)
+  if (run_snoop_pa_compare_check(sec_index) != ACS_STATUS_PASS)
       return;
 
   val_set_status(index, "PASS", 01);
@@ -331,37 +330,38 @@ uint32_t
 rme_pa_compare_operation_includes_pas_entry(uint32_t num_pe)
 {
   uint32_t index = val_pe_get_index_mpid(val_pe_get_mpid());
-  uint32_t status = ACS_STATUS_FAIL;
-  uint32_t timeout;
+  uint32_t primary_index = val_get_primary_pe_index();
+  uint32_t status, sec_index;
 
-  if (num_pe < 2) {
-      status = val_initialize_test(TEST_NAME, TEST_DESC, num_pe, TEST_RULE);
-      if (status != ACS_STATUS_SKIP)
+  if (num_pe > val_pe_get_num())
+      num_pe = val_pe_get_num();
+  status = val_initialize_test(TEST_NAME, TEST_DESC, num_pe, TEST_RULE);
+  if (status != ACS_STATUS_SKIP) {
+      if (num_pe < 2) {
           val_print(ACS_PRINT_WARN, " Skipping the test as Number of PEs is less than required", 0);
-      val_set_status(val_get_primary_pe_index(), "SKIP", 01);
-      status = ACS_STATUS_SKIP;
-  } else {
-      num_pe = 2;
-      status = val_initialize_test(TEST_NAME, TEST_DESC, num_pe, TEST_RULE);
-
-      if (status != ACS_STATUS_SKIP) {
-          if (index == 0) {
-              payload();
-          } else {
-              val_execute_on_pe(0, payload, 0);
-              timeout = TIMEOUT_LARGE;
-              while ((--timeout) && IS_RESULT_PENDING(val_get_status(0))) {
-              }
-
-              if (!timeout) {
-                  val_print(ACS_PRINT_ERR, " Timed out waiting for PE0", 0);
-                  val_set_status(0, "FAIL", 20);
-              }
-          }
+          val_set_status(index, "SKIP", 01);
+      } else {
+          /* The caller stays online as coordinator; start only a different PE. */
+          sec_index = index == 0 ? 1 : 0;
+          val_set_status(index, "PENDING", 0);
+          payload(sec_index);
       }
+  } else {
+      val_set_status(index, "SKIP", 01);
   }
 
-  status = val_check_for_error(num_pe);
+  /* Secondary failures are folded into the caller's result. Report one aggregate
+   * using the framework's primary-PE slot instead of scanning fixed PE0/PE1 slots.
+   */
+  if (index != primary_index) {
+      if (IS_TEST_PASS(val_get_status(index)))
+          val_set_status(primary_index, "PASS", 01);
+      else if (IS_TEST_SKIP(val_get_status(index)))
+          val_set_status(primary_index, "SKIP", 01);
+      else
+          val_set_status(primary_index, "FAIL", 20);
+  }
+  status = val_check_for_error(1);
 
   val_report_status(0, "END");
 
