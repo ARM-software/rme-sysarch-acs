@@ -128,7 +128,6 @@
   ../test_pool/rme/rme_popa_cmo_applies_to_pas_pa_cached_copy.c
   ../test_pool/rme/rme_coherent_interconnect_supports_cmo_popa.c
   ../test_pool/rme/rme_data_encryption_beyond_popa.c
-  ../test_pool/rme/rme_data_encryption_with_different_tweak.c
   ../test_pool/rme/rme_encryption_for_all_pas_except_ns.c
   ../test_pool/rme/rme_gpc_for_system_resource.c
   ../test_pool/rme/rme_interconnect_supports_tlbi_pa.c

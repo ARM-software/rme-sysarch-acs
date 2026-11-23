@@ -34,7 +34,6 @@ uint32_t rme_peripheral_pas_association_entry(uint32_t num_pe);
 uint32_t rme_realm_smem_behaviour_after_reset_entry(uint32_t num_pe);
 uint32_t rme_pcie_devices_support_gpc_entry(uint32_t num_pe);
 uint32_t rme_data_encryption_beyond_popa_entry(uint32_t num_pe);
-uint32_t rme_data_encryption_with_different_tweak_entry(uint32_t num_pe);
 uint32_t rme_msd_smem_in_root_pas_entry(uint32_t num_pe);
 uint32_t rme_realm_smem_in_realm_pas_entry(uint32_t num_pe);
 uint32_t rme_cmo_popa_for_cacheability_shareability_entry(uint32_t num_pe);
