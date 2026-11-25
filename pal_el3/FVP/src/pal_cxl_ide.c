@@ -30,6 +30,8 @@
 #define CXL_RP_IDE_KM_CTRL_KEY_PROG        (1u << 0)
 #define CXL_RP_IDE_KM_CTRL_K_SET_GO        (1u << 1)
 #define CXL_RP_IDE_KM_CTRL_K_SET_STOP      (1u << 2)
+/* Mode bit: clear selects Skid, set selects Containment. */
+#define CXL_RP_IDE_KM_CTRL_MODE_MASK       (1u << 3)
 #define CXL_RP_IDE_KM_STATE_KEY_PROGRAMMED (1u << 0)
 #define CXL_RP_IDE_KM_STATE_ACTIVE         (1u << 1)
 
@@ -128,16 +130,15 @@ pal_cxl_rp_ide_key_go(const CXL_IDE_RP_REGISTERS *registers,
 {
   uint32_t state;
 
-  /* The existing synthetic interface has no mode-selection register. */
-  (void)mode;
-
-  if (cxl_ide_validate_registers(registers, selector) != CXL_IDE_SUCCESS)
+  if (mode > CXL_IDE_MODE_CONTAINMENT ||
+      cxl_ide_validate_registers(registers, selector) != CXL_IDE_SUCCESS)
     return CXL_IDE_ERROR;
 
   *(volatile uint32_t *)(uintptr_t)(registers->aes + CXL_RP_IDE_KM_REG_STREAM_SLOT) =
       (uint32_t)selector->stream_id | ((uint32_t)selector->key_slot << 8);
   *(volatile uint32_t *)(uintptr_t)(registers->cm_host + CXL_RP_IDE_KM_REG_CONTROL) =
-      CXL_RP_IDE_KM_CTRL_K_SET_GO;
+      CXL_RP_IDE_KM_CTRL_K_SET_GO |
+      (mode == CXL_IDE_MODE_CONTAINMENT ? CXL_RP_IDE_KM_CTRL_MODE_MASK : 0u);
   state = *(volatile uint32_t *)(uintptr_t)(registers->cm_host + CXL_RP_IDE_KM_REG_STATE);
   return (state & CXL_RP_IDE_KM_STATE_ACTIVE) != 0u ? CXL_IDE_SUCCESS : CXL_IDE_ERROR;
 }
