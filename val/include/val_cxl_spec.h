@@ -192,6 +192,7 @@
 /* ---- HDM Decoder capability offsets ---- */
 #define CXL_HDM_CAP_REG_OFFSET              0x00
 #define CXL_HDM_GLOBAL_CTRL_OFFSET          0x04
+#define CXL_HDM_DECODER_ENABLE_BIT           (1u << 1)
 #define CXL_HDM_DECODER_STRIDE              0x20
 #define CXL_HDM_DECODER_BASE_LOW(n)   (0x10 + (n) * CXL_HDM_DECODER_STRIDE)
 #define CXL_HDM_DECODER_BASE_HIGH(n)  (0x14 + (n) * CXL_HDM_DECODER_STRIDE)

@@ -29,7 +29,6 @@
 #define TEST_RULE "RHMXTF"
 
 #define DECODER_SLOT 0u
-#define ALIGNMENT_MASK ((1ULL << 28) - 1ULL)
 
 /* XOR pattern used to perturb test data without losing original bits. */
 #define TEST_DATA_PATTERN 0xA5A5A5A5A5A5A5A5ULL
@@ -206,8 +205,6 @@ payload(void)
   CONTEXT context;
   uint32_t status;
   uint32_t result = ACS_STATUS_FAIL;
-  uint64_t endpoint_base = 0;
-  uint64_t endpoint_size = 0;
   volatile uint64_t *mapped = NULL;
   uint64_t original;
   uint64_t pattern;
@@ -249,24 +246,17 @@ payload(void)
     return;
   }
 
-  /* Save the full configuration before changing either decoder. */
-  status = val_cxl_save_decoder(
-      val_cxl_get_info(CXL_INFO_COMPONENT_BASE, context.host_index),
-      DECODER_SLOT, &context.host_decoder);
-  if (status == ACS_STATUS_PASS)
-    status = val_cxl_save_decoder(
-        val_cxl_get_component_info(CXL_COMPONENT_INFO_COMPONENT_BASE, context.endpoint_index),
-        DECODER_SLOT, &context.endpoint_decoder);
+  /* Save both decoders and target the selected root port before committing. */
+  status = val_cxl_prepare_decoders(
+      context.host_index, context.endpoint_index, DECODER_SLOT,
+      (uint32_t)val_cxl_get_component_info(CXL_COMPONENT_INFO_BDF_INDEX,
+                                           context.root_index),
+      &context.host_decoder, &context.endpoint_decoder);
   if (status != ACS_STATUS_PASS)
   {
     val_set_status(pe_index, (status == ACS_STATUS_SKIP) ? "SKIP" : "FAIL", 03);
-    return;
+    goto cleanup;
   }
-
-  endpoint_base = ((uint64_t)context.endpoint_decoder.reg[1] << 32) |
-                  (context.endpoint_decoder.reg[0] & 0xF0000000u);
-  endpoint_size = ((uint64_t)context.endpoint_decoder.reg[3] << 32) |
-                  (context.endpoint_decoder.reg[2] & 0xF0000000u);
 
   status = val_cxl_program_saved_decoder(&context.host_decoder,
                                          context.base,
@@ -286,18 +276,10 @@ payload(void)
     goto cleanup;
   }
 
-  if (endpoint_size == 0u)
-    endpoint_size = context.size;
-
-  if ((endpoint_base & ALIGNMENT_MASK) != 0u)
-    endpoint_base = 0u;
-  if (endpoint_size == 0u)
-    endpoint_size = context.size;
-
-  /* Program the endpoint decoder for access checks. */
+  /* Match the endpoint HPA window to the host decoder and access address. */
   status = val_cxl_program_saved_decoder(&context.endpoint_decoder,
-                                         endpoint_base,
-                                         endpoint_size);
+                                         context.base,
+                                         context.size);
 
   if (status == ACS_STATUS_SKIP)
   {
