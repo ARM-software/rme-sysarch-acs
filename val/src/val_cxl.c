@@ -4000,6 +4000,21 @@ val_cxl_save_decoder(uint64_t component_base, uint32_t decoder_index,
                                &saved->cap_base) != ACS_STATUS_PASS)
     return ACS_STATUS_ERR;
 
+  saved->global_control = val_mmio_read(saved->cap_base + CXL_HDM_GLOBAL_CTRL_OFFSET);
+  if (g_cxl_component_table != NULL)
+  {
+    for (uint32_t index = 0; index < g_cxl_component_table->num_entries; ++index)
+    {
+      CXL_COMPONENT_ENTRY *component = &g_cxl_component_table->component[index];
+      if ((component->component_reg_base == component_base) &&
+          (component->role == CXL_COMPONENT_ROLE_ENDPOINT))
+      {
+        saved->endpoint = 1u;
+        break;
+      }
+    }
+  }
+
   cap_reg = val_mmio_read(saved->cap_base + CXL_HDM_CAP_REG_OFFSET);
   decoder_count = val_cxl_decode_hdm_count(
       (cap_reg >> CXL_HDM_DECODER_COUNT_SHIFT) & CXL_HDM_DECODER_COUNT_MASK);
@@ -4061,13 +4076,14 @@ val_cxl_restore_decoder(CXL_DECODER_STATE *saved)
   uint32_t control;
   uint32_t readback;
   uint32_t active;
+  uint32_t status = ACS_STATUS_ERR;
 
   if (saved == NULL)
     return ACS_STATUS_ERR;
   if (saved->changed == 0u)
     return ACS_STATUS_PASS;
   if (val_cxl_disable_decoder(saved) != ACS_STATUS_PASS)
-    return ACS_STATUS_ERR;
+    goto restore_global;
 
   base = saved->cap_base + CXL_HDM_DECODER_BASE_LOW(saved->decoder_index);
   control_addr = saved->cap_base + CXL_HDM_DECODER_CTRL(saved->decoder_index);
@@ -4080,7 +4096,7 @@ val_cxl_restore_decoder(CXL_DECODER_STATE *saved)
       continue;
     val_mmio_write(base + index * 4u, saved->reg[index]);
     if (val_mmio_read(base + index * 4u) != saved->reg[index])
-      return ACS_STATUS_ERR;
+      goto restore_global;
   }
 
   active = saved->reg[CXL_HDM_CONTROL_WORD] & CXL_HDM_COMMIT_BIT;
@@ -4089,18 +4105,33 @@ val_cxl_restore_decoder(CXL_DECODER_STATE *saved)
   {
     readback = val_mmio_read(control_addr);
     if ((readback & CXL_HDM_ERROR_BIT) != 0u)
-      return ACS_STATUS_ERR;
+      goto restore_global;
     if (((readback & CXL_HDM_COMMITTED_BIT) != 0u) == (active != 0u))
     {
       if ((readback & ~(CXL_HDM_COMMITTED_BIT | CXL_HDM_ERROR_BIT)) != (control | active))
-        return ACS_STATUS_ERR;
-      saved->changed = 0u;
-      return ACS_STATUS_PASS;
+        goto restore_global;
+      status = ACS_STATUS_PASS;
+      break;
     }
     (void)val_time_delay_ms(1);
   }
 
-  return ACS_STATUS_ERR;
+restore_global:
+  if (saved->global_control_changed != 0u)
+  {
+    uint64_t global_addr = saved->cap_base + CXL_HDM_GLOBAL_CTRL_OFFSET;
+    uint32_t global_control = val_mmio_read(global_addr);
+    uint32_t original_enable = saved->global_control & CXL_HDM_DECODER_ENABLE_BIT;
+    val_mmio_write(global_addr, (global_control & ~CXL_HDM_DECODER_ENABLE_BIT) |
+                                original_enable);
+    if ((val_mmio_read(global_addr) & CXL_HDM_DECODER_ENABLE_BIT) != original_enable)
+      return ACS_STATUS_ERR;
+    saved->global_control_changed = 0u;
+  }
+
+  if (status == ACS_STATUS_PASS)
+    saved->changed = 0u;
+  return status;
 }
 
 /* Borrow both decoders before changing routing; callers own and quiesce the window. */
@@ -4145,14 +4176,33 @@ val_cxl_prepare_decoders(uint32_t host_index, uint32_t endpoint_index,
 uint32_t
 val_cxl_program_saved_decoder(CXL_DECODER_STATE *saved, uint64_t base, uint64_t size)
 {
+  uint32_t status;
+  uint64_t global_addr;
+  uint32_t global_control;
+
   if ((saved == NULL) || (saved->valid == 0u))
     return ACS_STATUS_ERR;
   if (val_cxl_disable_decoder(saved) != ACS_STATUS_PASS)
     return ACS_STATUS_ERR;
 
   /* Preserve the target registers configured during decoder setup. */
-  return val_cxl_program_decoder_common(saved->cap_base, saved->decoder_index,
-                                         base, size, 0u, 0u, 0u);
+  status = val_cxl_program_decoder_common(saved->cap_base, saved->decoder_index,
+                                          base, size, 0u, 0u, 0u);
+  if ((status != ACS_STATUS_PASS) || (saved->endpoint == 0u))
+    return status;
+
+  /* Endpoint HDM decoder windows require the device-global decoder enable. */
+  global_addr = saved->cap_base + CXL_HDM_GLOBAL_CTRL_OFFSET;
+  global_control = val_mmio_read(global_addr);
+  if ((global_control & CXL_HDM_DECODER_ENABLE_BIT) == 0u)
+  {
+    val_mmio_write(global_addr, global_control | CXL_HDM_DECODER_ENABLE_BIT);
+    if ((val_mmio_read(global_addr) & CXL_HDM_DECODER_ENABLE_BIT) == 0u)
+      return ACS_STATUS_ERR;
+    saved->global_control_changed = 1u;
+  }
+
+  return ACS_STATUS_PASS;
 }
 
 /* Attempt both restores even when one fails. */
@@ -4163,7 +4213,10 @@ val_cxl_restore_decoders(CXL_DECODER_STATE *host, CXL_DECODER_STATE *endpoint)
   uint32_t endpoint_status = val_cxl_restore_decoder(endpoint);
 
   if ((host_status != ACS_STATUS_PASS) || (endpoint_status != ACS_STATUS_PASS))
+  {
     val_print(ACS_PRINT_WARN, " CXL_HDM: decoder restoration failed; reset before next test", 0);
+    return ACS_STATUS_ERR;
+  }
   return ACS_STATUS_PASS;
 }
 

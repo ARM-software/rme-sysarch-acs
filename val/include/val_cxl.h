@@ -177,6 +177,9 @@ typedef struct {
   uint64_t cap_base;
   uint32_t decoder_index;
   uint32_t reg[CXL_HDM_DECODER_STATE_WORDS];
+  uint32_t global_control;
+  uint32_t endpoint;
+  uint32_t global_control_changed;
   uint32_t valid;
   uint32_t changed;
 } CXL_DECODER_STATE;
