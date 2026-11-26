@@ -115,10 +115,10 @@
   ../test_pool/dpt/dpt_system_resource_valid_with_dpti.c
   ../test_pool/dpt/dpt_system_resource_valid_without_dpti.c
   ../test_pool/gic/gic_its_subjected_to_gpc_check.c
-  ../test_pool/legacy_system/legacy_tz_enable_after_reset.c
-  ../test_pool/legacy_system/legacy_tz_enable_before_reset.c
+  ../test_pool/legacy_system/legacy_tz_enable_reset_check.c
   ../test_pool/legacy_system/legacy_tz_en_drives_root_to_secure.c
   ../test_pool/legacy_system/legacy_tz_support_check.c
+  ../test_pool/legacy_system/legacy_tz_rme_capability_hidden.c
   ../test_pool/mec/mec_cmo_uses_correct_mecid.c
   ../test_pool/mec/mec_effect_of_popa_cmo.c
   ../test_pool/mec/mec_mecid_assosiation_and_encryption.c

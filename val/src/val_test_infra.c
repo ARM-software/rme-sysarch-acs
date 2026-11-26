@@ -405,17 +405,17 @@ MODULE_TEST_DISPATCHER_s g_module_test_table[MODULE_SENTINEL] = {
         .entry_fn = legacy_tz_en_drives_root_to_secure_entry,
         .test_text = "legacy_tz_en_drives_root_to_secure",
       },
-      [LEGACY_ENTRY_LEGACY_TZ_ENABLE_AFTER_RESET_ENTRY] = {
-        .entry_fn = legacy_tz_enable_after_reset_entry,
-        .test_text = "legacy_tz_enable_after_reset",
-      },
-      [LEGACY_ENTRY_LEGACY_TZ_ENABLE_BEFORE_RESETV_ENTRY] = {
-        .entry_fn = legacy_tz_enable_before_resetv_entry,
-        .test_text = "legacy_tz_enable_before_reset",
+      [LEGACY_ENTRY_LEGACY_TZ_ENABLE_RESET_CHECK_ENTRY] = {
+        .entry_fn = legacy_tz_enable_reset_check_entry,
+        .test_text = "legacy_tz_enable_reset_check",
       },
       [LEGACY_ENTRY_LEGACY_TZ_SUPPORT_CHECK_ENTRY] = {
         .entry_fn = legacy_tz_support_check_entry,
         .test_text = "legacy_tz_support_check",
+      },
+      [LEGACY_ENTRY_LEGACY_TZ_RME_CAPABILITY_HIDDEN_ENTRY] = {
+        .entry_fn = legacy_tz_rme_capability_hidden_entry,
+        .test_text = "legacy_tz_rme_capability_hidden",
       },
     },
   },
