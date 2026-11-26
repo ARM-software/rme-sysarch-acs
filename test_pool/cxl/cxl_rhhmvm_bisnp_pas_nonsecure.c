@@ -17,6 +17,7 @@
 
 #include "val/include/val.h"
 #include "val/include/val_interface.h"
+#include "val/include/val_spdm.h"
 #include "val/include/val_cxl.h"
 #include "val/include/val_cxl_spec.h"
 #include "val/include/val_memory.h"
@@ -453,6 +454,12 @@ payload(void)
   CXL_COMPONENT_TABLE *table;
   RHHMVM_CONTEXT context;
   uint32_t num_exercisers;
+  val_spdm_context_t spdm;
+  PCIE_ENDPOINT_CFG endpoint_cfg;
+  uint32_t session_id = 0u;
+  uint32_t session_active = 0u;
+  uint32_t tsp_setup_attempted = 0u;
+  uint32_t endpoint_bdf = 0u;
   uint32_t status;
   uint32_t ep_found = 0u;
   uint64_t cfg_addr;
@@ -670,6 +677,43 @@ candidate_cleanup:
     }
   }
 
+  /* Save endpoint configuration before acquiring IDE and TSP state. */
+  endpoint_bdf = table->component[context.endpoint_index].bdf;
+  status = val_pcie_save_endpoint_cfg(endpoint_bdf, &endpoint_cfg);
+  if (status != ACS_STATUS_PASS)
+  {
+    val_set_status(pe_index, "FAIL", 20);
+    goto cleanup;
+  }
+
+  /* Open the SPDM session used for IDE key management and TSP. */
+  status = val_spdm_session_open(endpoint_bdf, &spdm, &session_id);
+  if (status != ACS_STATUS_PASS)
+  {
+    val_set_status(pe_index, (status == ACS_STATUS_SKIP) ? "SKIP" : "FAIL", 20);
+    goto cleanup;
+  }
+  session_active = 1u;
+
+  /* Establish IDE before locking the endpoint. */
+  tsp_setup_attempted = 1u;
+  status = val_cxl_ide_establish_link(context.root_index, context.endpoint_index,
+                                     &spdm, session_id);
+  if (status != ACS_STATUS_PASS)
+  {
+    val_set_status(pe_index, (status == ACS_STATUS_SKIP) ? "SKIP" : "FAIL", 20);
+    goto cleanup;
+  }
+
+  /* Keep TSP locked across the Root Port transitions under test. */
+  status = val_cxl_tsp_configure_and_lock(context.root_index, context.endpoint_index,
+                                         &spdm, session_id, 1u, 0u);
+  if (status != ACS_STATUS_PASS)
+  {
+    val_set_status(pe_index, (status == ACS_STATUS_SKIP) ? "SKIP" : "FAIL", 20);
+    goto cleanup;
+  }
+
   /* Step B: Run same behavior for Realm PAS and Non-secure PAS. */
   uint32_t status_rlm;
   uint32_t status_ns;
@@ -721,6 +765,14 @@ cleanup:
     val_set_status(pe_index, "FAIL", 07);
     return;
   }
+  /* Close SPDM and release endpoint TSP state before restoring the decoders. */
+  if (session_active != 0u)
+    (void)val_spdm_session_close(&spdm, session_id);
+  if ((tsp_setup_attempted != 0u) &&
+      val_cxl_unlock_tsp_best_effort(table->component[context.root_index].bdf,
+                                     endpoint_bdf, &endpoint_cfg) != ACS_STATUS_PASS)
+    val_set_status(pe_index, "FAIL", 21);
+
   if (restore_decoders(&context) != ACS_STATUS_PASS)
     val_set_status(pe_index, "FAIL", 07);
   if ((context.rmecda_ctl1_valid != 0u) && (context.rmecda_cfg_va != 0u))

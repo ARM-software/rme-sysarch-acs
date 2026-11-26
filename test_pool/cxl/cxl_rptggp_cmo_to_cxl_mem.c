@@ -24,6 +24,7 @@
 #include "val/include/val_pe.h"
 #include "val/include/val_el32.h"
 #include "val/include/val_exerciser.h"
+#include "val/include/val_spdm.h"
 
 #define TEST_NAME "cxl_rptggp_cmo_to_cxl_mem"
 #define TEST_DESC "PoPA/PoE CMO reaches host-side caches for CXL.mem"
@@ -195,6 +196,12 @@ payload(void)
   uint64_t cfg_addr;
   uint32_t rmecda_cap_base;
   uint32_t rmecda_present = 0u;
+  val_spdm_context_t spdm;
+  PCIE_ENDPOINT_CFG endpoint_cfg;
+  uint32_t endpoint_bdf = 0u;
+  uint32_t session_id = 0u;
+  uint32_t session_active = 0u;
+  uint32_t tsp_lock_attempted = 0u;
   uint32_t rmecda_ctl1;
   uint64_t tg;
 
@@ -441,6 +448,34 @@ payload(void)
       goto cleanup;
     }
 
+    /* Save endpoint configuration for restoration after TSP cleanup. */
+    endpoint_bdf = table->component[context.endpoint_index].bdf;
+    if (val_pcie_save_endpoint_cfg(endpoint_bdf, &endpoint_cfg) != ACS_STATUS_PASS)
+    {
+      result = ACS_STATUS_FAIL;
+      goto cleanup;
+    }
+
+    /* Open the SPDM session used for IDE key management and TSP commands. */
+    result = val_spdm_session_open(endpoint_bdf, &spdm, &session_id);
+    if (result != ACS_STATUS_PASS)
+      goto cleanup;
+    session_active = 1u;
+
+    /* Establish CXL IDE before locking the endpoint's TSP configuration. */
+    result = val_cxl_ide_establish_link(context.root_index, context.endpoint_index,
+                                       &spdm, session_id);
+    if (result != ACS_STATUS_PASS)
+      goto cleanup;
+
+    /* Lock the endpoint so it can accept CXL.mem TEE requests. */
+    tsp_lock_attempted = 1u;
+    result = val_cxl_tsp_configure_and_lock(context.root_index, context.endpoint_index,
+                                          &spdm, session_id, 1u, 0u);
+    if (result != ACS_STATUS_PASS)
+      goto cleanup;
+
+    /* Set the Root Port link stream lock to permit Realm accesses. */
     rmecda_ctl1 |= RMECDA_CTL1_LINK_STR_LOCK_MASK;
     if (write_from_root(context.rmecda_cfg_va + rmecda_cap_base + RMECDA_CTL1_OFFSET,
                         rmecda_ctl1) != ACS_STATUS_PASS)
@@ -612,6 +647,14 @@ cleanup:
       result = ACS_STATUS_FAIL;
     }
   }
+
+  if (session_active != 0u)
+    (void)val_spdm_session_close(&spdm, session_id);
+
+  if ((tsp_lock_attempted != 0u) &&
+      val_cxl_unlock_tsp_best_effort(table->component[context.root_index].bdf,
+                                     endpoint_bdf, &endpoint_cfg) != ACS_STATUS_PASS)
+    result = ACS_STATUS_FAIL;
 
   /* Restore HDM decoder programming before reporting status. */
   if (restore_decoders(&context) != ACS_STATUS_PASS)
