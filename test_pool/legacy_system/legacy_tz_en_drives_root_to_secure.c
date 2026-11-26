@@ -22,6 +22,7 @@
 #include "val/include/val_smmu.h"
 #include "val/include/val_pcie.h"
 #include "val/include/val_el32.h"
+#include "val/include/val_mem_interface.h"
 
 #define TEST_NAME "legacy_tz_en_drives_root_to_secure"
 #define TEST_DESC  "Check if LEGACY_TZ_EN=1, root PAS is driven to sec PAS "
@@ -32,25 +33,69 @@
  * 1. Get the registers that are accessible only by root access PAS.
  * 2. Modify the access PAS by mapping the Register addresses with VAs as secure acc_pas.
  * 3. Access the VAs.
- * 4. Observe that it raises the fault or the data read is not updated, making the test
- *    PASS, otherwise FAIL.
- * Note: The test assumes that LEGACY_TZ_EN is already enabled in the first test.
+ * 4. The Secure access must succeed without a fault.
+ * The payload enables LEGACY_TZ_EN and resets before these checks, then clears it and resets.
  */
-static
-void
-payload()
-{
 
+/* Enable, check and disable legacy mode in this payload, resetting after each change. */
+static void
+payload(void)
+{
   uint64_t rd_data = 0u;
-  uint32_t index = val_pe_get_index_mpid(val_pe_get_mpid());
   uint32_t status_fail_cnt = 0u, attr;
   uint64_t VA = 0u, PA = 0u, size, num_reg;
   ROOT_REGSTR_TABLE *root_registers_cfg;
 
+  uint32_t result;
+  uint32_t index = val_pe_get_index_mpid(val_pe_get_mpid());
+  uint32_t phase = val_read_reset_status();
+  uint64_t result_addr = val_get_rme_acs_nvm_mem() + RESET_RESULT_OFFSET;
+
+  /* Restore the counters saved after the first initialization; count this test once. */
+  if (phase == RHCGZN_TZ_EN_FLAG || phase == RHCGZN_TZ_DISABLE_FLAG)
+    val_restore_global_test_data();
+
+  /* The cleanup reset completed; restore the result saved before it. */
+  if (phase == RHCGZN_TZ_DISABLE_FLAG)
+  {
+    result = val_mmio_read(result_addr);
+    val_write_reset_status(0);
+    val_set_status(index, result == ACS_STATUS_PASS ? "PASS" :
+                          result == ACS_STATUS_SKIP ? "SKIP" : "FAIL", 01);
+    return;
+  }
+
+  if (phase == RHCGZN_TZ_EN_FLAG)
+    goto reset_done;
+
+  if (val_prog_legacy_tz(SET))
+  {
+    val_print(ACS_PRINT_ERR, " Programming LEGACY_TZ_EN failed", 0);
+    val_set_status(index, "FAIL", 01);
+    return;
+  }
+
+  val_save_global_test_data();
+  val_write_reset_status(RHCGZN_TZ_EN_FLAG);
+  val_system_reset();
+  val_write_reset_status(0);
+  val_print(ACS_PRINT_ERR, " Enable reset returned unexpectedly", 0);
+  val_set_status(index, "FAIL", 01);
+  goto cleanup;
+
+reset_done:
+
+  /* The enable reset completed. Run the checks only in this boot. */
   size = val_get_min_tg();
 
   //Get the registers content
   root_registers_cfg = val_root_reg_info_table();
+  if (!root_registers_cfg || !root_registers_cfg->num_reg)
+  {
+    val_print(ACS_PRINT_ERR, " No Root registers available for the check", 0);
+    val_set_status(index, "FAIL", 01);
+    goto cleanup;
+  }
   num_reg = root_registers_cfg->num_reg;
   attr = LOWER_ATTRS(PGT_ENTRY_ACCESS | SHAREABLE_ATTR(NON_SHAREABLE) | PGT_ENTRY_AP_RW);
   for (uint64_t reg_cnt = 0; reg_cnt < num_reg; ++reg_cnt) {
@@ -97,25 +142,41 @@ payload()
   /* PASS Otherwise*/
   else
       val_set_status(index, "PASS", 01);
-  return;
+
+cleanup:
+  result = IS_TEST_PASS(val_get_status(index)) ? ACS_STATUS_PASS : ACS_STATUS_FAIL;
+  if (val_prog_legacy_tz(CLEAR))
+  {
+    val_write_reset_status(0);
+    val_print(ACS_PRINT_ERR, " Clearing LEGACY_TZ_EN failed", 0);
+    val_set_status(index, "FAIL", 02);
+    return;
+  }
+
+  /* Save the result separately from the cleanup reset phase. */
+  val_save_global_test_data();
+  val_mmio_write(result_addr, result);
+  val_write_reset_status(RHCGZN_TZ_DISABLE_FLAG);
+  val_system_reset();
+  val_print(ACS_PRINT_ERR, " Cleanup reset returned unexpectedly", 0);
+  val_set_status(index, "FAIL", 02);
+  val_write_reset_status(0);
 
 }
 
 uint32_t
 legacy_tz_en_drives_root_to_secure_entry(uint32_t num_pe)
 {
-  num_pe = 1;
-  uint32_t  status = ACS_STATUS_FAIL;
+  uint32_t status;
 
+  num_pe = 1;
   status = val_initialize_test(TEST_NAME, TEST_DESC, num_pe, TEST_RULE);
 
   if (status != ACS_STATUS_SKIP)
-      val_run_test_payload(num_pe, payload, 0);
+    val_run_test_payload(1, payload, 0);
 
-  /*get the result from all PE and check for failure */
-  status = val_check_for_error(num_pe);
+  /* The primary payload holds the combined result after cleanup. */
+  status = val_check_for_error(1);
   val_report_status(0, "END");
-
-  return  status;
+  return status;
 }
-

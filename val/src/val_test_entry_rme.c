@@ -46,7 +46,10 @@ rme_run_if_selected(uint32_t num_pe, uint32_t status, uint32_t reset_status)
   else if (reset_status == RESET_RT_WDOG_FLAG)
           goto reset_done_root_wdog;
 
-  else if (reset_status == RESET_LS_DISBL_FLAG || reset_status == RESET_LS_TEST3_FLAG)
+  else if (reset_status == RKXMHF_TZ_EN_FLAG || reset_status == RKXMHF_TZ_DISABLE_FLAG ||
+           reset_status == RCLKXF_TZ_EN_FLAG || reset_status == RCLKXF_TZ_DISABLE_FLAG ||
+           reset_status == RHCGZN_TZ_EN_FLAG || reset_status == RHCGZN_TZ_DISABLE_FLAG ||
+           reset_status == RKQLKN_TZ_EN_FLAG || reset_status == RKQLKN_TZ_DISABLE_FLAG)
           goto reset_done_ls;
 
   val_execute_module_tests(RME_MODULE_ID,

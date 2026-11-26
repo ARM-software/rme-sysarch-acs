@@ -703,14 +703,26 @@ notes for each rule, see the separate
 
       RKXMHF: A system that contains RME components, which have the LEGACY_TZ_EN input, will drive a common tie-off input value into all components.
 
-      RCLKXF: A PE that supports the LEGACY_TZ_EN tie-off hides the RME capability if LEGACY_TZ_EN is TRUE and reverts all functionality defined by RME.
-
     -
 
       1. Turn on the LEGACY_TZ_EN input.
       2. The bit[52:55] of ID_AA64PFR0_EL1 register is checked for PE's RME implementation.
       3. The bit[30] of SMMU_IDR0 register is checked for SMMU's RME implementation.
       4. These bits are expected to be unset once LEGACY_TZ_EN is enabled.
+
+  * -
+
+      `legacy_tz_rme_capability_hidden <../test_pool/legacy_system/legacy_tz_rme_capability_hidden.c>`_
+
+    -
+
+      RCLKXF: A PE that supports the LEGACY_TZ_EN tie-off hides the RME capability if LEGACY_TZ_EN is TRUE and reverts all functionality defined by RME.
+
+    -
+
+      1. Enable the LEGACY_TZ_EN tie-off in the system.
+      2. Check the bit[52:55] of ID_AA64PFR0_EL1 register for PE RME implementation.
+      3. This field is expected to be unset once LEGACY_TZ_EN is enabled.
 
   * -
 
@@ -728,7 +740,7 @@ notes for each rule, see the separate
 
   * -
 
-      `legacy_tz_enable_before_reset <../test_pool/legacy_system/legacy_tz_enable_before_reset.c>`_
+      `legacy_tz_enable_reset_check <../test_pool/legacy_system/legacy_tz_enable_reset_check.c>`_
 
     -
 
@@ -736,25 +748,11 @@ notes for each rule, see the separate
 
     -
 
-      1. The bit[52:55] of ID_AA64PFR0_EL1 register is checked for PE's RME implementation.
-      2. The bit[30] of SMMU_IDR0 register is checked for SMMU's RME implementation.
-      3. These bits are expected to be RES0 once LEGACY_TZ_EN is enabled.
-
-  * -
-
-      `legacy_tz_enable_after_reset <../test_pool/legacy_system/legacy_tz_enable_after_reset.c>`_
-
-    -
-
-      RKQLKN: LEGACY_TZ_EN is not permitted to change value after RME system reset has been deasserted.
-
-    -
-
-      1. The system reset is de-asserted.
-      2. Enable LEGACY_TZ_EN.
-      3. Check the bit[52:55] of ID_AA64PFR0_EL1 register for PE's RME implementation.
-      4. Check the bit[30] of SMMU_IDR0 register for SMMU's RME implementation.
-      5. These bits are expected to remain set after the de-assertion of system reset, indicating that enabling LEGACY_TZ_EN has no effect.
+      1. Start in normal RME mode and use one PE and SMMU controller 0.
+      2. Enable LEGACY_TZ_EN without resetting. PE and SMMU RME capabilities must remain visible.
+      3. Reset with LEGACY_TZ_EN enabled. Both RME capability fields must now be zero.
+      4. Clear LEGACY_TZ_EN and reset to restore normal mode, including after a check fails.
+      5. After the cleanup reset, resume the same test and report one result, preserved in NVM.
 
   * -
 

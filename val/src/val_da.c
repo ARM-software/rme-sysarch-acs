@@ -543,8 +543,8 @@ val_rme_da_execute_tests(uint32_t num_pe)
 
   if (reset_status != RESET_TST12_FLAG &&
       reset_status != RESET_TST31_FLAG &&
-      reset_status != RESET_LS_DISBL_FLAG &&
-      reset_status != RESET_LS_TEST3_FLAG)
+      reset_status != RKQLKN_TZ_DISABLE_FLAG &&
+      reset_status != RKQLKN_TZ_EN_FLAG)
   {
       /* DA-ACS tests */
       val_print(ACS_PRINT_ALWAYS,

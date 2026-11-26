@@ -109,8 +109,8 @@ val_rme_mec_execute_tests(uint32_t num_pe)
 
   if (reset_status != RESET_TST12_FLAG &&
       reset_status != RESET_TST31_FLAG &&
-      reset_status != RESET_LS_DISBL_FLAG &&
-      reset_status != RESET_LS_TEST3_FLAG)
+      reset_status != RKQLKN_TZ_DISABLE_FLAG &&
+      reset_status != RKQLKN_TZ_EN_FLAG)
   {
     val_print(ACS_PRINT_ALWAYS, "\n\n*******************************************************\n", 0);
     status = val_execute_module_tests(MEC_MODULE_ID,

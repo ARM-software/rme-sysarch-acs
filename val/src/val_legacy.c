@@ -28,41 +28,69 @@ ROOT_REGSTR_TABLE *g_root_reg_info_table;
 static uint32_t
 legacy_run_if_selected(uint32_t num_pe, uint32_t status, uint32_t reset_status)
 {
+  uint32_t entry_status;
 
-   if (reset_status == RESET_LS_TEST3_FLAG)
-          goto reset_done_ls3;
+  if (reset_status == RKXMHF_TZ_EN_FLAG || reset_status == RKXMHF_TZ_DISABLE_FLAG)
+    goto reset_done_rkxmhf;
+  if (reset_status == RCLKXF_TZ_EN_FLAG || reset_status == RCLKXF_TZ_DISABLE_FLAG)
+    goto reset_done_rclkxf;
+  if (reset_status == RHCGZN_TZ_EN_FLAG || reset_status == RHCGZN_TZ_DISABLE_FLAG)
+    goto reset_done_rhcgzn;
+  if (reset_status == RKQLKN_TZ_EN_FLAG || reset_status == RKQLKN_TZ_DISABLE_FLAG)
+    goto reset_done_rkqlkn;
 
-  else if (reset_status == RESET_LS_DISBL_FLAG)
-          goto reset_done_ls_dis;
-
-  status = val_execute_module_tests(LEGACY_MODULE_ID,
+reset_done_rkxmhf:
+  entry_status = val_execute_module_tests(LEGACY_MODULE_ID,
                                     LEGACY_ENTRY_LEGACY_TZ_SUPPORT_CHECK_ENTRY - 1,
-                                    LEGACY_ENTRY_LEGACY_TZ_ENABLE_BEFORE_RESETV_ENTRY + 1,
+                                    LEGACY_ENTRY_LEGACY_TZ_SUPPORT_CHECK_ENTRY + 1,
                                     num_pe,
-                                    status);
-
-reset_done_ls3:
-  status = val_execute_module_tests(LEGACY_MODULE_ID,
-                                    LEGACY_ENTRY_LEGACY_TZ_ENABLE_BEFORE_RESETV_ENTRY - 1,
-                                    LEGACY_ENTRY_LEGACY_TZ_ENABLE_BEFORE_RESETV_ENTRY + 1,
-                                    num_pe,
-                                    status);
-
-  //Disablie the legacy tie-off before moving on to the next tests
-  if (val_prog_legacy_tz(CLEAR))
-  {
-    val_print(ACS_PRINT_ERR, "\n  Programming LEGACY_TZ_EN failed", 0);
+                                    ACS_STATUS_PASS);
+  /* Do not start another test while this test has a pending reset. */
+  reset_status = val_read_reset_status();
+  if (entry_status == ACS_STATUS_ERR || reset_status == RKXMHF_TZ_EN_FLAG ||
+      reset_status == RKXMHF_TZ_DISABLE_FLAG)
     return ACS_STATUS_ERR;
-  }
-  val_write_reset_status(RESET_LS_DISBL_FLAG);
-  val_system_reset();
+  status |= entry_status;
 
-reset_done_ls_dis:
-  status = val_execute_module_tests(LEGACY_MODULE_ID,
-                                    LEGACY_ENTRY_LEGACY_TZ_ENABLE_AFTER_RESET_ENTRY - 1,
-                                    LEGACY_ENTRY_LEGACY_TZ_ENABLE_AFTER_RESET_ENTRY + 1,
+  /* Each entry owns its enable and cleanup resets. Resume it for either flag. */
+reset_done_rclkxf:
+  entry_status = val_execute_module_tests(LEGACY_MODULE_ID,
+                                    LEGACY_ENTRY_LEGACY_TZ_RME_CAPABILITY_HIDDEN_ENTRY - 1,
+                                    LEGACY_ENTRY_LEGACY_TZ_RME_CAPABILITY_HIDDEN_ENTRY + 1,
                                     num_pe,
-                                    status);
+                                    ACS_STATUS_PASS);
+  /* Do not start another test while this test has a pending reset. */
+  reset_status = val_read_reset_status();
+  if (entry_status == ACS_STATUS_ERR || reset_status == RCLKXF_TZ_EN_FLAG ||
+      reset_status == RCLKXF_TZ_DISABLE_FLAG)
+    return ACS_STATUS_ERR;
+  status |= entry_status;
+
+reset_done_rhcgzn:
+  entry_status = val_execute_module_tests(LEGACY_MODULE_ID,
+                                    LEGACY_ENTRY_LEGACY_TZ_EN_DRIVES_ROOT_TO_SECURE_ENTRY - 1,
+                                    LEGACY_ENTRY_LEGACY_TZ_EN_DRIVES_ROOT_TO_SECURE_ENTRY + 1,
+                                    num_pe,
+                                    ACS_STATUS_PASS);
+  /* Do not start another test while this test has a pending reset. */
+  reset_status = val_read_reset_status();
+  if (entry_status == ACS_STATUS_ERR || reset_status == RHCGZN_TZ_EN_FLAG ||
+      reset_status == RHCGZN_TZ_DISABLE_FLAG)
+    return ACS_STATUS_ERR;
+  status |= entry_status;
+
+reset_done_rkqlkn:
+  entry_status = val_execute_module_tests(LEGACY_MODULE_ID,
+                                    LEGACY_ENTRY_LEGACY_TZ_ENABLE_RESET_CHECK_ENTRY - 1,
+                                    LEGACY_ENTRY_LEGACY_TZ_ENABLE_RESET_CHECK_ENTRY + 1,
+                                    num_pe,
+                                    ACS_STATUS_PASS);
+  /* Do not start another test while this test has a pending reset. */
+  reset_status = val_read_reset_status();
+  if (entry_status == ACS_STATUS_ERR || reset_status == RKQLKN_TZ_EN_FLAG ||
+      reset_status == RKQLKN_TZ_DISABLE_FLAG)
+    return ACS_STATUS_ERR;
+  status |= entry_status;
   return status;
 }
 

@@ -21,8 +21,8 @@
 #include "val_pe.h"
 
 uint32_t legacy_tz_support_check_entry(uint32_t num_pe);
+uint32_t legacy_tz_rme_capability_hidden_entry(uint32_t num_pe);
 uint32_t legacy_tz_en_drives_root_to_secure_entry(uint32_t num_pe);
-uint32_t legacy_tz_enable_before_resetv_entry(uint32_t num_pe);
-uint32_t legacy_tz_enable_after_reset_entry(uint32_t num_pe);
+uint32_t legacy_tz_enable_reset_check_entry(uint32_t num_pe);
 
 #endif /* __VAL_LEGACY_H__ */
