@@ -17,6 +17,7 @@
 
 #include "val/include/val.h"
 #include "val/include/val_interface.h"
+#include "val/include/val_spdm.h"
 #include "val/include/val_cxl.h"
 #include "val/include/val_cxl_spec.h"
 #include "val/include/val_pcie.h"
@@ -205,6 +206,12 @@ payload(void)
 {
   uint32_t pe_index = val_pe_get_index_mpid(val_pe_get_mpid());
   CONTEXT context;
+  val_spdm_context_t spdm;
+  PCIE_ENDPOINT_CFG endpoint_cfg;
+  uint32_t session_id = 0u;
+  uint32_t session_active = 0u;
+  uint32_t tsp_setup_attempted = 0u;
+  uint32_t endpoint_bdf = 0u;
   uint32_t status;
   uint32_t result = ACS_STATUS_FAIL;
   uint32_t root_bdf = 0;
@@ -377,6 +384,43 @@ payload(void)
     goto restore;
   }
 
+  /* Save endpoint configuration before acquiring IDE and TSP state. */
+  endpoint_bdf = context.endpoint_bdf;
+  status = val_pcie_save_endpoint_cfg(endpoint_bdf, &endpoint_cfg);
+  if (status != ACS_STATUS_PASS)
+  {
+    val_set_status(pe_index, "FAIL", 20);
+    goto restore;
+  }
+
+  /* Open the SPDM session used for IDE key management and TSP. */
+  status = val_spdm_session_open(endpoint_bdf, &spdm, &session_id);
+  if (status != ACS_STATUS_PASS)
+  {
+    val_set_status(pe_index, (status == ACS_STATUS_SKIP) ? "SKIP" : "FAIL", 20);
+    goto restore;
+  }
+  session_active = 1u;
+
+  /* Establish IDE before locking the endpoint. */
+  tsp_setup_attempted = 1u;
+  status = val_cxl_ide_establish_link(context.root_index, context.endpoint_index,
+                                     &spdm, session_id);
+  if (status != ACS_STATUS_PASS)
+  {
+    val_set_status(pe_index, (status == ACS_STATUS_SKIP) ? "SKIP" : "FAIL", 20);
+    goto restore;
+  }
+
+  /* Keep TSP locked across the Root Port transitions under test. */
+  status = val_cxl_tsp_configure_and_lock(context.root_index, context.endpoint_index,
+                                         &spdm, session_id, 1u, 0u);
+  if (status != ACS_STATUS_PASS)
+  {
+    val_set_status(pe_index, (status == ACS_STATUS_SKIP) ? "SKIP" : "FAIL", 20);
+    goto restore;
+  }
+
   /* Permit Realm accesses while establishing a known encryption context. */
   if (write_from_root(cfg_va + rmecda_cap_base + RMECDA_CTL1_OFFSET,
                       rmecda_ctl1_original | TDISP_EN_MASK | LINK_STR_LOCK_MASK) !=
@@ -544,6 +588,14 @@ restore:
     val_set_status(pe_index, "FAIL", 18);
     result = ACS_STATUS_FAIL;
   }
+  /* Close SPDM and release endpoint TSP state before restoring the decoders. */
+  if (session_active != 0u)
+    (void)val_spdm_session_close(&spdm, session_id);
+  if ((tsp_setup_attempted != 0u) &&
+      val_cxl_unlock_tsp_best_effort(root_bdf,
+                                     endpoint_bdf, &endpoint_cfg) != ACS_STATUS_PASS)
+    val_set_status(pe_index, "FAIL", 21);
+
   /* Each restore disables the decoder before touching its configuration. */
   status = val_cxl_restore_decoders(&context.host_decoder, &context.endpoint_decoder);
   if (status != ACS_STATUS_PASS)

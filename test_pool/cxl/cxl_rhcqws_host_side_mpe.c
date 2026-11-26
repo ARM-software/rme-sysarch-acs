@@ -336,6 +336,8 @@ exercise_root_port(const CXL_COMPONENT_TABLE *table,
   uint32_t endpoint_index = CXL_COMPONENT_INVALID_INDEX;
   val_spdm_context_t ctx;
   uint32_t session_id = 0u;
+  PCIE_ENDPOINT_CFG endpoint_cfg;
+  uint32_t tsp_setup_attempted = 0u;
   uint32_t session_active = 0u;
   libcxltsp_device_capabilities_t capabilities;
   uint32_t rmecda_cap_base = 0u;
@@ -518,6 +520,29 @@ exercise_root_port(const CXL_COMPONENT_TABLE *table,
     goto cleanup;
   }
 
+  /* Save endpoint configuration for restoration after TSP cleanup. */
+  if (val_pcie_save_endpoint_cfg(endpoint->bdf, &endpoint_cfg) != ACS_STATUS_PASS)
+  {
+    status = ACS_STATUS_FAIL;
+    goto cleanup;
+  }
+
+  /* Establish CXL IDE using the existing SPDM session. */
+  tsp_setup_attempted = 1u;
+  status = val_cxl_ide_establish_link(root_index, endpoint_index, &ctx, session_id);
+  if (status != ACS_STATUS_PASS)
+  {
+    goto cleanup;
+  }
+
+  /* Lock the endpoint before issuing Realm CXL.mem transactions. */
+  status = val_cxl_tsp_configure_and_lock(root_index, endpoint_index,
+                                          &ctx, session_id, 1u, 0u);
+  if (status != ACS_STATUS_PASS)
+  {
+    goto cleanup;
+  }
+
   /*
    * RHCQWS does not require RME-CDA. Where implemented, enable TDISP and
    * lock the link to permit the Realm accesses used by this test.
@@ -646,6 +671,16 @@ cleanup:
       val_print(ACS_PRINT_ERR, " RHCQWS: TDISP restore failed", 0);
       status = ACS_STATUS_FAIL;
     }
+  }
+
+  /* Close the session and reset TSP before restoring decoder programming. */
+  if (tsp_setup_attempted != 0u)
+  {
+    (void)val_spdm_session_close(&ctx, session_id);
+    session_active = 0u;
+    if (val_cxl_unlock_tsp_best_effort(root_port->bdf, endpoint->bdf,
+                                       &endpoint_cfg) != ACS_STATUS_PASS)
+      status = ACS_STATUS_FAIL;
   }
 
   /* Restore decoder programming and close the session. */
