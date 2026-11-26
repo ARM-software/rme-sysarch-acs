@@ -466,6 +466,8 @@ payload(void)
     uint64_t tg;
     val_spdm_context_t ctx;
     uint32_t session_id = 0u;
+    PCIE_ENDPOINT_CFG endpoint_cfg;
+    uint32_t tsp_setup_attempted = 0u;
     uint32_t session_active = 0u;
     libcxltsp_device_capabilities_t capabilities;
     uint32_t features;
@@ -587,6 +589,33 @@ payload(void)
     }
 
     decoders_programmed = 1u;
+
+    /* Save endpoint configuration for restoration after TSP cleanup. */
+    if (val_pcie_save_endpoint_cfg(endpoint->bdf, &endpoint_cfg) != ACS_STATUS_PASS)
+    {
+      failures++;
+      goto device_cleanup;
+    }
+
+    /* Establish CXL IDE using the existing SPDM session. */
+    tsp_setup_attempted = 1u;
+    status = val_cxl_ide_establish_link(root_index, endpoint_index, &ctx, session_id);
+    if (status != ACS_STATUS_PASS)
+    {
+      if (status != ACS_STATUS_SKIP)
+        failures++;
+      goto device_cleanup;
+    }
+
+    /* Lock the endpoint before issuing Realm CXL.mem transactions. */
+    status = val_cxl_tsp_configure_and_lock(root_index, endpoint_index,
+                                            &ctx, session_id, 1u, 0u);
+    if (status != ACS_STATUS_PASS)
+    {
+      if (status != ACS_STATUS_SKIP)
+        failures++;
+      goto device_cleanup;
+    }
 
     /*
      * RLQMCY does not require RME-CDA. Where implemented, enable TDISP and
@@ -746,6 +775,16 @@ device_cleanup:
         val_print(ACS_PRINT_ERR, " RLQMCY: TDISP restore failed", 0);
         failures++;
       }
+    }
+
+    /* Close the session and reset TSP before restoring decoder programming. */
+    if (tsp_setup_attempted != 0u)
+    {
+      (void)val_spdm_session_close(&ctx, session_id);
+      session_active = 0u;
+      if (val_cxl_unlock_tsp_best_effort(root->bdf, endpoint->bdf,
+                                         &endpoint_cfg) != ACS_STATUS_PASS)
+        failures++;
     }
 
     if ((decoders_programmed != 0u) && (restore_decoders(&context) != ACS_STATUS_PASS))
