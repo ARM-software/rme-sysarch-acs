@@ -32,8 +32,8 @@
 #include "val/include/val_mec.h"
 
 #define TEST_NAME  "mec_mecid_assosiation_and_encryption"
-#define TEST_DESC  "Check MECID assosiation and encryption for mem access  "
-#define TEST_RULE  "RTRBZM, RMLFBL, RMYWVB"
+#define TEST_DESC  "Check MECID association for PE and Realm DMA accesses "
+#define TEST_RULE  "RTRBZM"
 
 #define TEST_DATA_NUM_PAGES 1
 #define TEST_DATA 0xAB
@@ -41,6 +41,20 @@
 #define MECID1 0x1
 #define MECID2 0x2
 
+/*
+ * 1. Check ECAM, exerciser and SMMU availability, then enable MEC.
+ * 2. Write through Realm PAS using PE MECID1, perform maintenance to PoE,
+ *    and require different data when reading with PE MECID2.
+ * 3. Establish IDE/TDISP and configure Realm DMA buffers and SMMU mappings.
+ * 4. Use MECID1 for the PE and SMMU stream. DMA the source data to the device
+ *    and back to the destination, then invalidate cached copies and compare buffers.
+ * 5. Change the SMMU stream and translation-table context to MECID2, then DMA
+ *    the retained device data to the destination again.
+ * 6. Invalidate the destination and read it with PE MECID1. Require the data
+ *    to differ from the known device payload.
+ * 7. Remove SMMU mappings, release buffers, restore GMECID, tear down
+ *    IDE/TDISP and disable MEC.
+ */
 static
 void
 payload(void)
@@ -110,13 +124,6 @@ payload(void)
   {
       val_print(ACS_PRINT_ERR, " Invalid MECID behaviour", 0);
       val_set_status(pe_index, "FAIL", 02);
-      return;
-  }
-
-  if (val_mec_validate_mecid(MECID1, MECID2, PoPA) != ACS_STATUS_PASS)
-  {
-      val_print(ACS_PRINT_ERR, " Invalid MECID behaviour", 0);
-      val_set_status(pe_index, "FAIL", 03);
       return;
   }
 

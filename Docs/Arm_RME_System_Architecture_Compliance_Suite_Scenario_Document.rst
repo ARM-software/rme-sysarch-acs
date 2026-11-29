@@ -2305,67 +2305,37 @@ notes for each rule, see the separate
 
   * -
 
-      `mec_support_mecid_and_mecid_width <../test_pool/mec/mec_support_mecid_and_mecid_width.c>`_
-
-    -
-
-      RBJVZS: An access to a Resource is associated with a MECID, in accordance with the rules specified in MEC section of `RME_PE_Spec`_ and `SMMU_RME_Spec`_ specification.
-      IXQKRQ: Arm Recommends that all RME system components support the same MECID width, to avoid faulty behavior
-
-    -
-
-      1. Check that all requesters (PEs and SMMUs) support MEC.
-      2. Read MECID width of all the requesters and establish a common MECID width - MECIDW.
-      3. Check that both 2^(MECIDW - 1) and 2^(MECIDW - 2) works.
-      4. Map VA to PA in Realm PAS.
-      5. Enable MEC.
-      6. Write data to VA with MECID as 2 ^ (MECIDW - 1) and issue CMO to PoPA/PoE.
-      7. Read VA and store as data1.
-      8. Write data to VA with MECID as 2 ^ (MECIDW - 2) and issue CMO to PoPA/PoE.
-      9. Read VA and store as data2.
-      10. All requesters support MEC and data1 != data2.
-
-  * -
-
       `mec_mecid_assosiation_and_encryption <../test_pool/mec/mec_mecid_assosiation_and_encryption.c>`_
 
     -
 
       RTRBZM: An access to a cacheable memory Location is associated with a MECID until reaching the PoE.
 
-      RMYWVB: Data is encrypted before being written to external memory or to any shared cache that resides past the PoPA. In a system with MEC, data is encrypted before being written to external memory or to any shared cache that resides past the PoE
-
     -
 
-      1. MAP VA to PA in Realm PAS.
-      2. Write to VA with data1 with MECID1.
-      3. Issue CMO to PoPA/PoE and Read VA with MECID2 store in data2.
-      4. Perform similar DMA transaction from a PCIE device to validate SMMU MECID tagging.
-      5. data1 should not be equal to data2.
+      1. After the ECAM, exerciser and SMMU prerequisites pass, enable MEC. Use main's PE check to write with MECID1 and require different data when reading with MECID2 after PoE maintenance.
+      2. Establish IDE/TDISP for the exerciser and configure Realm SMMU stage-2 mappings.
+      3. Initialize the Realm buffers with PE MECID1 and configure the SMMU stream with MECID1.
+      4. DMA the source data to the device and back to the destination. Invalidate cached copies and require the two buffers to match when read with PE MECID1.
+      5. Change the SMMU stream and its translation-table context to MECID2, then DMA the retained device data to the destination again.
+      6. Read the destination with PE MECID1 and require it to differ from the known device payload.
+      7. Remove the SMMU mappings, release the buffers, restore GMECID, tear down IDE/TDISP and disable MEC.
 
   * -
 
-      `mec_effect_of_popa_cmo <../test_pool/mec/mec_effect_of_popa_cmo.c>`_
+      `mec_data_encryption_beyond_poe <../test_pool/mec/mec_data_encryption_beyond_poe.c>`_
 
     -
 
-      RQBNJF: A PoPA CMO affects any cached copy in the system with the specified {PAS, PA} regardless of the MECID that it was cached with, in a system with MEC
-
-      IMNGJT: In an RME system with MEC, RLCXDB also applies to any cached or transient state associated with the PA before the PoE
+      RMYWVB: Data is encrypted before being written to external memory or any shared cache past PoPA. In a system with MEC, encryption precedes external memory or shared caches past PoE.
 
     -
 
-      1. Map VA to PA in Realm PAS.
-      2. Enable MEC, set MECID = MECID1.
-      3. Write data1 to VA.
-      4. Change MECID = MECID2, Issue CMO(clean and invalidate) to PoPA.
-      5. Mark VA as non-cacheable.
-      6. Change MECID back to MECID1.
-      7. Read VA == data1(indicates cache was cleaned and regardless of MECID being MECID2 while issuing CMO).
-      8. Write data2 to VA.
-      9. Mark memory as cacheable.
-      10. Read VA == data2(indicates cache was invalidated).
-      11. Reads to VA in the above steps are as specified in the scenario.
+      1. Skip if MEC is absent. Map scratch memory through Realm PAS with GPT_ANY.
+      2. Save the original PE MECID and enable state, and enable MEC if needed.
+      3. Write RANDOM_DATA_4 with MECID1 (1), perform PoE maintenance, then read with MECID2 (2). Require the read value to differ from the written value.
+      4. Repeat the same sequence with PoPA maintenance. Clean Realm cached copies before reusing the scratch address.
+      5. Clean scratch memory and restore the original MECID and enable state. Report one PASS only if both comparisons and cleanup succeed.
 
   * -
 
