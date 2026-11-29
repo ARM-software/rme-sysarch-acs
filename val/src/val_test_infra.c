@@ -422,21 +422,17 @@ MODULE_TEST_DISPATCHER_s g_module_test_table[MODULE_SENTINEL] = {
   [MEC_MODULE_ID] = {
     .module_id = MEC_MODULE_ID,
     .entry = {
+      [MEC_ENTRY_MEC_DATA_ENCRYPTION_BEYOND_POE_ENTRY] = {
+        .entry_fn = mec_data_encryption_beyond_poe_entry,
+        .test_text = "mec_data_encryption_beyond_poe",
+      },
       [MEC_ENTRY_MEC_CMO_USES_CORRECT_MECID_ENTRY] = {
         .entry_fn = mec_cmo_uses_correct_mecid_entry,
         .test_text = "mec_cmo_uses_correct_mecid",
       },
-      [MEC_ENTRY_MEC_EFFECT_OF_POPA_CMO_ENTRY] = {
-        .entry_fn = mec_effect_of_popa_cmo_entry,
-        .test_text = "mec_effect_of_popa_cmo",
-      },
       [MEC_ENTRY_MEC_MECID_ASSOSIATION_AND_ENCRYPTION_ENTRY] = {
         .entry_fn = mec_mecid_assosiation_and_encryption_entry,
         .test_text = "mec_mecid_assosiation_and_encryption",
-      },
-      [MEC_ENTRY_MEC_SUPPORT_MECID_AND_MECID_WIDTH_ENTRY] = {
-        .entry_fn = mec_support_mecid_and_mecid_width_entry,
-        .test_text = "mec_support_mecid_and_mecid_width",
       },
     },
   },

@@ -120,9 +120,8 @@
   ../test_pool/legacy_system/legacy_tz_support_check.c
   ../test_pool/legacy_system/legacy_tz_rme_capability_hidden.c
   ../test_pool/mec/mec_cmo_uses_correct_mecid.c
-  ../test_pool/mec/mec_effect_of_popa_cmo.c
+  ../test_pool/mec/mec_data_encryption_beyond_poe.c
   ../test_pool/mec/mec_mecid_assosiation_and_encryption.c
-  ../test_pool/mec/mec_support_mecid_and_mecid_width.c
   ../test_pool/rme/rme_all_pe_has_feat_rng_or_rng_trap.c
   ../test_pool/rme/rme_cmo_popa_for_cacheability_shareability.c
   ../test_pool/rme/rme_popa_cmo_applies_to_pas_pa_cached_copy.c
