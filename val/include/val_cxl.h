@@ -279,7 +279,8 @@ uint32_t val_cxl_ide_get_error_status(uint32_t component_index,
                                        uint32_t *error_status);
 
 uint32_t cxl_rjsdvg_little_endian_entry(uint32_t num_pe);
-uint32_t cxl_rplykv_rdfwkw_rme_cda_dvsec_entry(uint32_t num_pe);
+uint32_t cxl_rplykv_rme_cda_dvsec_entry(uint32_t num_pe);
+uint32_t cxl_rdfwkw_rme_cda_dvsec_entry(uint32_t num_pe);
 uint32_t cxl_rgvrqc_host_port_coverage_entry(uint32_t num_pe);
 uint32_t cxl_host_port_rmsd_write_protect_entry(uint32_t num_pe);
 uint32_t cxl_rwpgjb_rmsd_write_protect_property_entry(uint32_t num_pe);

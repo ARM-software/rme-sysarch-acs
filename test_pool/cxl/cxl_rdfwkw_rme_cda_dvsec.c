@@ -21,10 +21,14 @@
 #include "val/include/val_cxl.h"
 #include "val/include/val_da.h"
 
-#define TEST_DESC "Coherent ports implement RME-CDA DVSEC           "
-#define TEST_NAME "cxl_rplykv_rdfwkw_rme_cda_dvsec"
-#define TEST_RULE "RPLYKV RDFWKW"
+#define TEST_DESC "Coherent DA host ports implement RME-CDA DVSEC"
+#define TEST_NAME "cxl_rdfwkw_rme_cda_dvsec"
+#define TEST_RULE "RDFWKW"
 
+/*
+ * 1. Check that the platform supports coherent device assignment.
+ * 2. Enumerate CXL root ports and require an RME-CDA DVSEC on each port.
+ */
 static
 void
 payload(void)
@@ -62,7 +66,7 @@ payload(void)
 
     tested_ports++;
 
-    /* All host ports in a system that supports Coherent RME-DA implement the RME-CDA DVSEC */
+    /* A coherent DA host port must implement the RME-CDA DVSEC. */
     status = val_pcie_find_cda_capability(component->bdf, &dvsec_offset);
     if (status != PCIE_SUCCESS)
     {
@@ -91,7 +95,7 @@ payload(void)
 }
 
 uint32_t
-cxl_rplykv_rdfwkw_rme_cda_dvsec_entry(uint32_t num_pe)
+cxl_rdfwkw_rme_cda_dvsec_entry(uint32_t num_pe)
 {
   num_pe = 1;
   uint32_t status;
