@@ -1880,11 +1880,22 @@ notes for each rule, see the separate
 
   * -
 
-      `cxl_rplykv_rdfwkw_rme_cda_dvsec <../test_pool/cxl/cxl_rplykv_rdfwkw_rme_cda_dvsec.c>`_
+      `cxl_rplykv_rme_cda_dvsec <../test_pool/cxl/cxl_rplykv_rme_cda_dvsec.c>`_
 
     -
 
       RPLYKV: All host ports in a system that supports Coherent RME-DA implement the RME-CDA DVSEC.
+
+    -
+
+      1. If coherent device assignment is supported, enumerate discovered CXL root ports.
+      2. Verify each coherent root port exposes the Arm RME-CDA DVSEC capability in config space.
+
+  * -
+
+      `cxl_rdfwkw_rme_cda_dvsec <../test_pool/cxl/cxl_rdfwkw_rme_cda_dvsec.c>`_
+
+    -
 
       RDFWKW: A coherent host port that supports RME-DA implements the Coherent RME-DA DVSEC (RME-CDA DVSEC).
 

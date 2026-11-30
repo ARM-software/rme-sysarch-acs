@@ -245,9 +245,13 @@ MODULE_TEST_DISPATCHER_s g_module_test_table[MODULE_SENTINEL] = {
         .entry_fn = cxl_rplcmc_type3_target_ckid_entry,
         .test_text = "cxl_rplcmc_type3_target_ckid",
       },
-      [CXL_ENTRY_CXL_RPLYKV_RDFWKW_RME_CDA_DVSEC_ENTRY] = {
-        .entry_fn = cxl_rplykv_rdfwkw_rme_cda_dvsec_entry,
-        .test_text = "cxl_rplykv_rdfwkw_rme_cda_dvsec",
+      [CXL_ENTRY_CXL_RPLYKV_RME_CDA_DVSEC_ENTRY] = {
+        .entry_fn = cxl_rplykv_rme_cda_dvsec_entry,
+        .test_text = "cxl_rplykv_rme_cda_dvsec",
+      },
+      [CXL_ENTRY_CXL_RDFWKW_RME_CDA_DVSEC_ENTRY] = {
+        .entry_fn = cxl_rdfwkw_rme_cda_dvsec_entry,
+        .test_text = "cxl_rdfwkw_rme_cda_dvsec",
       },
       [CXL_ENTRY_CXL_RPTGGP_CMO_TO_CXL_MEM_ENTRY] = {
         .entry_fn = cxl_rptggp_cmo_to_cxl_mem_entry,

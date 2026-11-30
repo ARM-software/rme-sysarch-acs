@@ -32,7 +32,8 @@
   ../
   RmeAcsMain.c
   ../test_pool/cxl/cxl_rjsdvg_little_endian.c
-  ../test_pool/cxl/cxl_rplykv_rdfwkw_rme_cda_dvsec.c
+  ../test_pool/cxl/cxl_rplykv_rme_cda_dvsec.c
+  ../test_pool/cxl/cxl_rdfwkw_rme_cda_dvsec.c
   ../test_pool/cxl/cxl_rgvrqc_host_port_coverage.c
   ../test_pool/cxl/cxl_host_port_rmsd_write_protect.c
   ../test_pool/cxl/cxl_rwpgjb_rmsd_write_protect_property.c

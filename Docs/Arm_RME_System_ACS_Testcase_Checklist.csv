@@ -119,7 +119,7 @@ Sl No,Rule ID,Rule Description,Coverage,Notes,Exerciser PAL APIs Used
 118,RZJJMZ,"RCiEP requesters set SEC_SID, StreamID, and SubstreamID according to T-bit and requester identity.","da_incoming_request_ide_non_sec_unlocked, da_incoming_request_ide_sec_locked",PCIe exerciser VIP required,"pal_exerciser_set_param (DMA_ATTRIBUTES); pal_exerciser_ops (START_DMA)"
 119,RQNTYC,The PCIe segment and RIDs that are allocated to an RCiEP are either defined statically or configured using an RMSD write-protect register.,Not covered,PCIe segment/RID ownership is static or RMSD-protected and not generically modifiable.,
 120,RGBGQX,Exposed CTC coherent links support cryptographic encryption and integrity protection.,cxl_rgbgqx_ctc_link_ide,,
-121,RDFWKW,A coherent host port that supports RME-CDA implements the Coherent RME-DA DVSEC (RME-CDA DVSEC).,cxl_rplykv_rdfwkw_rme_cda_dvsec,,
+121,RDFWKW,A coherent host port that supports RME-CDA implements the Coherent RME-DA DVSEC (RME-CDA DVSEC).,cxl_rdfwkw_rme_cda_dvsec,,
 122,RHMXTF,Coherent host-port system address ranges are controlled by HDM decoders or RMSD-protected registers.,cxl_rhmxtf_host_hdm_decoder,,
 123,RGVRQC,The RME-CDA DVSEC implements the required PCIe register layout.,cxl_rgvrqc_host_port_coverage,,
 124,RVSFPJ,"With CDA TDISP enabled, security-sensitive coherent host-port registers are RMSD write-protect.",cxl_host_port_rmsd_write_protect,,
@@ -127,7 +127,7 @@ Sl No,Rule ID,Rule Description,Coverage,Notes,Exerciser PAL APIs Used
 126,RFDVZC,"When RMECDA_CTL1.TDISP_EN transitions from 1 to 0, all IDE Streams transition to IDE Insecure state.",cxl_rfdvzc_tdisp_disable,,
 127,RNYCLL,"When CDA TDISP is disabled, Realm device/host memory requests are rejected.",cxl_rnycll_tdisp_disable_reject,CHI-C2C exerciser VIP required,"pal_exerciser_set_param (CFG_TXN_ATTRIBUTES, EXERCISER_SEC_SID, DMA_ATTRIBUTES, EXERCISER_CXL_CMD_OP, EXERCISER_CXL_CMD_ADDR); pal_exerciser_get_param (EXERCISER_CXL_CMD_DATA0); pal_exerciser_ops (START_DMA, CXL_CMD_START)"
 128,RWPGJB,The RMECDA_CTL registers are RMSD write-protect by hardware default.,cxl_rwpgjb_rmsd_write_protect_property,Checks RMECDA_CTL1 and RMECDA_CTL2 only; requires PCIe IDE capability. Root/Realm writes are permitted and Secure/Non-secure writes are blocked.,None
-129,RPLYKV,All host ports in a system that supports Coherent RME-DA implement the RME-CDA DVSEC.,cxl_rplykv_rdfwkw_rme_cda_dvsec,,
+129,RPLYKV,All host ports in a system that supports Coherent RME-DA implement the RME-CDA DVSEC.,cxl_rplykv_rme_cda_dvsec,,
 130,RDHNWR,Coherent Link IDE lock state controls register protection and stream lock state.,cxl_rdhnwr_link_stream_lock,,
 131,RWYVCQ,Unlocked coherent link streams reject Realm host-to-device requests.,cxl_rwyvcq_link_unlock_reject,,
 132,RGTVGZ,"With CDA TDISP enabled, Realm device-to-host requests are permitted only on locked active links or equivalent safe paths.",cxl_rgtvgz_tdisp_enable_link_gate,CHI-C2C exerciser VIP required,"pal_exerciser_set_param (EXERCISER_SEC_SID, DMA_ATTRIBUTES); pal_exerciser_ops (START_DMA)"
