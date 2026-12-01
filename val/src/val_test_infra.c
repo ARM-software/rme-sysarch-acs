@@ -318,6 +318,10 @@ MODULE_TEST_DISPATCHER_s g_module_test_table[MODULE_SENTINEL] = {
         .entry_fn = da_rciep_ide_tbit_from_pas_entry,
         .test_text = "da_rciep_ide_tbit_from_pas",
       },
+      [DA_ENTRY_DA_RCIEP_REQUESTER_SMMU_ID_DERIVATION_ENTRY] = {
+        .entry_fn = da_rciep_requester_smmu_id_derivation_entry,
+        .test_text = "da_rciep_requester_smmu_id_derivation",
+      },
       [DA_ENTRY_DA_OUTGOING_REQUEST_WITH_IDE_TBIT_ENTRY] = {
         .entry_fn = da_outgoing_request_with_ide_tbit_entry,
         .test_text = "da_outgoing_request_with_ide_tbit",
@@ -341,6 +345,10 @@ MODULE_TEST_DISPATCHER_s g_module_test_table[MODULE_SENTINEL] = {
       [DA_ENTRY_DA_ROOTPORT_TDISP_DISABLED_ENTRY] = {
         .entry_fn = da_rootport_tdisp_disabled_entry,
         .test_text = "da_rootport_tdisp_disabled",
+      },
+      [DA_ENTRY_DA_ROOTPORT_OUTGOING_TLP_IDE_STREAM_ENTRY] = {
+        .entry_fn = da_rootport_outgoing_tlp_ide_stream_entry,
+        .test_text = "da_rootport_outgoing_tlp_ide_stream",
       },
       [DA_ENTRY_DA_ROOTPORT_WRITE_FULL_PROTECT_PROPERTY_ENTRY] = {
         .entry_fn = da_rootport_write_full_protect_property_entry,

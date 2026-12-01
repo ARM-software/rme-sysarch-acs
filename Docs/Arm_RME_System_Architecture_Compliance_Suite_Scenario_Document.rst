@@ -848,32 +848,16 @@ notes for each rule, see the separate
 
     -
 
-      RKZBHV: When RMEDA_CTL1.TDISP_EN==1, the RP permits an incoming request to have IDE-Tbit==1 if it arrived on a Selective IDE Stream that is Locked and in the IDE Secure state or if this is enabled by an IMPLEMENTATION DEFINED configuration that is controlled by MSD firmware or a Trusted subsystem, and otherwise rejects the request.
-
       RMYKFH: When an RP forwards an incoming request over a host interface it sets the SMMU SEC_SID, StreamID and SubstreamID fields as follows:
 
       - If the request has IDE-Tbit==1, SEC_SID is set to 0b10 (Realm). Otherwise SEC_SID is set to 0b00 (Non-secure).
       - SMMU StreamID and SubstreamID are set using the RID and PASID fields in accordance with `BSA_Spec`_ and `SBSA_Spec`_ specifications.
 
-      RGKHSZ: An RME-DA RP performs the following operations for all outgoing TLPs:
-
-      - Associate the TLP with an IDE Stream.
-      - Set the IDE T-bit and XT-bit of the TLP to the appropriate values.
-
-      RZJJMZ: As a requester, an RCiEP sets the SMMU SEC_SID, StreamID and SubstreamID fields of a request as follows:
-
-      - If the request must be sent with IDE-Tbit==1, the RCiEP sets SEC_SID to 0b10 (Realm). Otherwise the RCiEP sets SEC_SID to 0b00 (Non-secure).
-      - SMMU StreamID and SubstreamID are set using the RID and PASID fields in accordance with `BSA_Spec`_ and `SBSA_Spec`_ specifications.
-
     -
 
-      1. Establish an IDE stream in the RP and set the TDISP_EN to 1.
-      2. Ensure the stream is in Secure state.
-      3. Lock the corresponding Selective IDE register block in RMEDA_CTL2 register.
-      4. Map the configuration address before writing as REALM PAS.
-      5. Perform a DMA transaction with IDE-Tbit = 1.
-      6. Generate a transaction with IDE-Tbit=0 should be rejected by RP.
-      7. The incoming request should be permitted by the RP when IDE-Tbit = 1 and should be rejected when IDE-Tbit = 0.
+      1. Enable TDISP and prepare a Secure, Locked IDE stream for the exerciser.
+      2. Perform DMA through a Realm SMMU stage-2 mapping and check that the data matches.
+      3. Remove the mapping and stop TDISP/IDE.
 
   * -
 
@@ -949,25 +933,11 @@ notes for each rule, see the separate
       - For any incoming request with IDE T-bit == 1 or XT-bit == 1, the RP either forces IDE T-bit == 0 and XT-bit == 0, or rejects the request.
       - The RP rejects with error an outgoing request if it needs to be sent with IDE T-bit == 1 or XT-bit == 1.
 
-      RGKHSZ: An RME-DA RP performs the following for all outgoing TLPs:
-
-      - Associates the TLP with an IDE Stream.
-      - Sets the IDE T-bit and XT-bit of the TLP to the appropriate value.
-
-      RDNFTD: A PA of an access to a PCIe Root Port is associated with a PAS until reaching the Root Port.
-
-      RDNFTD is a related rule mapped to this test in the testcase checklist; the current test reports only RRNQNM and RGKHSZ in TEST_RULE.
-
     -
 
-      The test requires an Exerciser. The current implementation performs the following checks:
-
-      1. For each Exerciser EP with an RME-DA Root Port, clear RMEDA_CTL1.TDISP_EN and verify that it reads back as 0.
-      2. Transition the EP to TDISP RUN state and perform DMA transfers from the source buffer to the Exerciser and from the Exerciser to the destination buffer.
-      3. Compare the buffers and report failure if they match, treating a successful DMA transfer as an unexpected result.
-      4. For the outgoing check, find a downstream function under each RME-DA Root Port, transition that function to TDISP RUN state, and clear and verify RMEDA_CTL1.TDISP_EN.
-      5. Map the Root Port's MMIO BAR to Root PAS and issue a PE read. The current check expects PCIE_UNKNOWN_RESPONSE (0xFFFFFFFF).
-      6. Unlock the devices and release the allocated test buffers during cleanup.
+      1. Disable TDISP and prepare the IDE stream and TDI.
+      2. Check incoming DMA rejection. Successful DMA is inconclusive and causes SKIP because forwarding with T/XT cleared is also permitted.
+      3. Read the downstream BAR through Root PAS and check for rejection.
 
   * -
 
@@ -996,6 +966,36 @@ notes for each rule, see the separate
 
       RKZBHV: When RMEDA_CTL1.TDISP_EN==1, the RP permits an incoming request to have IDE-Tbit==1 if it arrived on a Selective IDE Stream that is Locked and in the IDE Secure state or if this is enabled by an IMPLEMENTATION DEFINED configuration that is controlled by MSD firmware or a Trusted subsystem, and otherwise rejects the request.
 
+    -
+
+      1. Enable TDISP and prepare a Secure IDE stream with the RP stream Unlocked.
+      2. Start the TDI and perform DMA between distinct buffers.
+      3. Check that the buffers differ, then stop the TDI and release resources.
+
+  * -
+
+      `da_rootport_outgoing_tlp_ide_stream <../test_pool/da/da_rootport_outgoing_tlp_ide_stream.c>`_
+
+    -
+
+      RGKHSZ: An RME-DA RP performs the following operations for all outgoing TLPs:
+
+      - Associate the TLP with an IDE Stream.
+      - Set the IDE T-bit and XT-bit of the TLP to the appropriate values.
+
+    -
+
+      1. Enable TDISP, establish and lock a Secure IDE stream, then start the TDI.
+      2. Perform Realm DMA and compare the data, exercising outgoing RP completions for device reads.
+      3. After cleanup, prepare IDE with TDISP disabled and check that a Root-PAS BAR read is rejected.
+      4. Stop the TDI and release resources.
+
+  * -
+
+      `da_rciep_requester_smmu_id_derivation <../test_pool/da/da_rciep_requester_smmu_id_derivation.c>`_
+
+    -
+
       RZJJMZ: As a requester, an RCiEP sets the SMMU SEC_SID, StreamID and SubstreamID fields of a request as follows:
 
       - If the request must be sent with IDE-Tbit==1, the RCiEP sets SEC_SID to 0b10 (Realm). Otherwise the RCiEP sets SEC_SID to 0b00 (Non-secure).
@@ -1003,10 +1003,9 @@ notes for each rule, see the separate
 
     -
 
-      1. Set the TDISP_EN to 1.
-      2. Perform a DMA transaction with IDE-Tbit = 1.
-      3. Generate a transaction with IDE-Tbit=1 should be rejected by RP.
-      4. The incoming request should be rejected by the RP when IDE-Tbit = 1, but not in secure state and locked state.
+      1. Select an RCiEP exerciser and obtain its SMMU and StreamID from firmware.
+      2. Start the TDI and perform DMA through a Realm stage-2 mapping.
+      3. Compare the buffers through Realm PAS, then stop the TDI and release resources.
 
   * -
 
