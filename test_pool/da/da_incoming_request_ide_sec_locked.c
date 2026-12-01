@@ -31,13 +31,19 @@
 #include "val/include/val_da.h"
 
 #define TEST_NAME  "da_incoming_request_ide_sec_locked"
-#define TEST_DESC  "RP permit an incoming request if IDE is secure & locked"
-#define TEST_RULE  "RKZBHV, RMYKFH, RGKHSZ, RZJJMZ"
+#define TEST_DESC  "Check incoming Realm DMA through the RP SMMU mapping"
+#define TEST_RULE  "RMYKFH"
 
 #define TEST_DATA_NUM_PAGES 1
 #define TEST_DATA 0xAB
 
 
+/*
+ * 1. Enable TDISP, establish Secure IDE and lock the selected RP stream.
+ * 2. Start the TDI and configure Realm stage-2 translation for its StreamID.
+ * 3. Perform DMA in both directions and compare the buffers through Realm PAS.
+ * 4. Remove the mapping, release the buffers and stop TDISP/IDE.
+ */
 static
 void
 payload(void)
@@ -52,7 +58,7 @@ payload(void)
   uint32_t count;
   void *dram_buf_in_virt, *dram_buf_in_virt2;
   uint64_t dram_buf_in_phys;
-  uint64_t va1, va2, bar_base;
+  uint64_t va1;
   uint32_t test_fail = 0, test_skip = 1;
   uint32_t sel_str_lock_bit;
   uint32_t stream_id;
@@ -111,8 +117,6 @@ payload(void)
   for (instance = 0; instance < num_exercisers; ++instance)
   {
       va1 = 0;
-      va2 = 0;
-      bar_base = 0;
       cfg_addr = 0;
       count = 0;
       dram_buf_in_virt = NULL;
@@ -196,21 +200,6 @@ payload(void)
           test_fail++;
           goto cleanup_instance;
       }
-      /* Map the MMIO bar to REALM PAS */
-      val_pcie_get_mmio_bar(bdf, &bar_base);
-      if (bar_base == 0)
-          goto cleanup_instance;
-
-      va2 = val_get_free_va(val_get_min_tg());
-      pgt_attr_el3 = LOWER_ATTRS(PGT_ENTRY_ACCESS | SHAREABLE_ATTR(OUTER_SHAREABLE)
-                          | GET_ATTR_INDEX(DEV_MEM_nGnRnE) | PGT_ENTRY_AP_RW | PAS_ATTR(REALM_PAS));
-      if (val_add_mmu_entry_el3(va2, bar_base, pgt_attr_el3))
-      {
-        val_print(ACS_PRINT_ERR, " MMU mapping failed for bar_base: 0x%lx", bar_base);
-        test_fail++;
-        goto cleanup_instance;
-      }
-
       if (val_device_lock(bdf))
       {
           val_print(ACS_PRINT_ERR, " Failed to lock the device: 0x%lx", bdf);

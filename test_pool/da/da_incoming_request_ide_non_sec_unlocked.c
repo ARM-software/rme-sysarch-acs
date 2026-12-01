@@ -31,12 +31,17 @@
 #include "val/include/val_da.h"
 
 #define TEST_NAME "da_incoming_request_ide_non_sec_unlocked"
-#define TEST_DESC  "RP reject incoming request if IDE is not secure & lock "
-#define TEST_RULE  "RKZBHV, RZJJMZ"
+#define TEST_DESC  "Check RP rejects protected requests on an unlocked stream"
+#define TEST_RULE  "RKZBHV"
 
 #define TEST_DATA_NUM_PAGES 1
 #define TEST_DATA 0xAB
 
+/*
+ * 1. Enable TDISP and establish Secure IDE with the selected RP stream unlocked.
+ * 2. Start the TDI and perform DMA between distinct source/destination buffers.
+ * 3. Check that the buffers differ, then release the buffers and stop TDISP/IDE.
+ */
 static
 void
 payload(void)
@@ -173,7 +178,8 @@ payload(void)
       if (!(val_memory_compare(dram_buf_in_virt, dram_buf_in_virt2, dma_len)))
       {
           val_print(ACS_PRINT_ERR,
-                    " Incoming rqst not rejected when Str is not sec & lck inst %4x", instance);
+                    " Incoming request not rejected on Secure, Unlocked stream, instance %4x",
+                    instance);
           test_fail++;
           goto instance_cleanup;
       }

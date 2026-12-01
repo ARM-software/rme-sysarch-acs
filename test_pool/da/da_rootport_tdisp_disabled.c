@@ -32,12 +32,18 @@
 
 #define TEST_NAME "da_rootport_tdisp_disabled"
 #define TEST_DESC "RP rejects the request when RMEDA_CTL1.TDISP_EN==0     "
-#define TEST_RULE "RRNQNM, RGKHSZ"
+#define TEST_RULE "RRNQNM"
 
 #define TEST_DATA_NUM_PAGES 1
 #define TEST_DATA 0xAB
 
 
+/*
+ * 1. Disable TDISP and prepare the IDE stream and TDI.
+ * 2. Check incoming DMA rejection; successful DMA is inconclusive without T/XT visibility.
+ * 3. Read the downstream BAR through Root PAS and check for rejection.
+ * 4. Stop the TDI and release the test resources.
+ */
 static
 void
 payload(void)

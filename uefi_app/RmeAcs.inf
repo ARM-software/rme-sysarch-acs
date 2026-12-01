@@ -90,6 +90,7 @@
   ../test_pool/da/da_incoming_request_ide_sec_locked.c
   ../test_pool/da/da_interconnect_regs_rmsd_protected.c
   ../test_pool/da/da_rciep_ide_tbit_from_pas.c
+  ../test_pool/da/da_rciep_requester_smmu_id_derivation.c
   ../test_pool/da/da_outgoing_request_with_ide_tbit.c
   ../test_pool/da/da_p2p_btw_2_tdisp_devices.c
   ../test_pool/da/da_rmsd_write_detect_property.c
@@ -97,6 +98,7 @@
   ../test_pool/da/da_rootport_implements_rmeda_dvsec.c
   ../test_pool/da/da_rootport_ide_features.c
   ../test_pool/da/da_rootport_tdisp_disabled.c
+  ../test_pool/da/da_rootport_outgoing_tlp_ide_stream.c
   ../test_pool/da/da_rootport_write_protect_property.c
   ../test_pool/da/da_selective_ide_register_property.c
   ../test_pool/tdisp/tdisp_rfpymv_vdm_response_check.c
