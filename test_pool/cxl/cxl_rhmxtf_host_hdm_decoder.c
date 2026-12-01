@@ -29,6 +29,10 @@
 #define TEST_RULE "RHMXTF"
 
 #define DECODER_SLOT 0u
+#define DECODER_CONTROL_WORD 4u
+#define DECODER_TARGET_LOW_WORD 5u
+#define DECODER_TARGET_HIGH_WORD 6u
+#define TEST_WINDOW_SIZE (1ULL << 28)
 
 /* XOR pattern used to perturb test data without losing original bits. */
 #define TEST_DATA_PATTERN 0xA5A5A5A5A5A5A5A5ULL
@@ -230,21 +234,14 @@ payload(void)
             context.host_index);
   val_print(ACS_PRINT_INFO, " RHMXTF Window Base       : 0x%llx",
             (uint64_t)context.base);
-  val_print(ACS_PRINT_INFO, " RHMXTF Window Size       : 0x%llx",
+  val_print(ACS_PRINT_INFO, " RHMXTF CFMWS Size        : 0x%llx",
             (uint64_t)context.size);
+  val_print(ACS_PRINT_INFO, " RHMXTF Test Span         : 0x%llx",
+            (uint64_t)TEST_WINDOW_SIZE);
   val_print(ACS_PRINT_INFO, " RHMXTF RootPort Index    : %u",
             context.root_index);
   val_print(ACS_PRINT_INFO, " RHMXTF Endpoint Index    : %u",
             context.endpoint_index);
-
-  /* Enable CXL.mem access on the selected endpoint. */
-  status = val_cxl_enable_mem(context.endpoint_bdf);
-  if (status != ACS_STATUS_PASS)
-  {
-    val_print(ACS_PRINT_ERR, " Failed to enable CXL.mem", 0);
-    val_set_status(pe_index, "FAIL", 02);
-    return;
-  }
 
   /* Save both decoders and target the selected root port before committing. */
   status = val_cxl_prepare_decoders(
@@ -258,9 +255,62 @@ payload(void)
     goto cleanup;
   }
 
+  /* The borrowed slots must describe a single, unshared device window. */
+  if (((context.host_decoder.reg[DECODER_CONTROL_WORD] >> CXL_HDM_DECODER_IW_SHIFT) &
+       CXL_HDM_DECODER_IW_MASK) != 0u ||
+      ((context.endpoint_decoder.reg[DECODER_CONTROL_WORD] >> CXL_HDM_DECODER_IW_SHIFT) &
+       CXL_HDM_DECODER_IW_MASK) != 0u ||
+      (context.endpoint_decoder.reg[DECODER_TARGET_LOW_WORD] &
+       CXL_HDM_DPA_SKIP_LOW_MASK) != 0u ||
+      context.endpoint_decoder.reg[DECODER_TARGET_HIGH_WORD] != 0u ||
+      context.size < TEST_WINDOW_SIZE)
+  {
+    val_print(ACS_PRINT_INFO, " RHMXTF: decoder layout is not one-way with zero DPA skip", 0);
+    val_set_status(pe_index, "SKIP", 03);
+    goto cleanup;
+  }
+
+  /* Other active host decoders may cover part of the selected HPA window. */
+  for (uint32_t index = 1u;
+       index < (uint32_t)val_cxl_get_info(CXL_INFO_HDM_COUNT, context.host_index);
+       ++index)
+  {
+    if ((val_mmio_read(context.host_decoder.cap_base + CXL_HDM_DECODER_CTRL(index)) &
+         CXL_HDM_COMMITTED_BIT) != 0u)
+    {
+      val_print(ACS_PRINT_INFO, " RHMXTF: another host decoder is active", 0);
+      val_set_status(pe_index, "SKIP", 03);
+      goto cleanup;
+    }
+  }
+
+  /* An active endpoint decoder could already own part of the test window. */
+  for (uint32_t index = 1u;
+       index < (uint32_t)val_cxl_get_component_info(CXL_COMPONENT_INFO_HDM_COUNT,
+                                                     context.endpoint_index);
+       ++index)
+  {
+    if ((val_mmio_read(context.endpoint_decoder.cap_base + CXL_HDM_DECODER_CTRL(index)) &
+         CXL_HDM_COMMITTED_BIT) != 0u)
+    {
+      val_print(ACS_PRINT_INFO, " RHMXTF: another endpoint decoder is active", 0);
+      val_set_status(pe_index, "SKIP", 03);
+      goto cleanup;
+    }
+  }
+
+  /* Enable CXL.mem only once the decoder layout supports this test. */
+  status = val_cxl_enable_mem(context.endpoint_bdf);
+  if (status != ACS_STATUS_PASS)
+  {
+    val_print(ACS_PRINT_ERR, " Failed to enable CXL.mem", 0);
+    val_set_status(pe_index, "FAIL", 02);
+    goto cleanup;
+  }
+
   status = val_cxl_program_saved_decoder(&context.host_decoder,
                                          context.base,
-                                         context.size);
+                                         TEST_WINDOW_SIZE);
   if (status == ACS_STATUS_SKIP)
   {
     val_print(ACS_PRINT_DEBUG, " RHMXTF skip: host decoder programming skipped",
@@ -279,7 +329,7 @@ payload(void)
   /* Match the endpoint HPA window to the host decoder and access address. */
   status = val_cxl_program_saved_decoder(&context.endpoint_decoder,
                                          context.base,
-                                         context.size);
+                                         TEST_WINDOW_SIZE);
 
   if (status == ACS_STATUS_SKIP)
   {
