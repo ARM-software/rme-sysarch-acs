@@ -35,7 +35,8 @@
   ../test_pool/cxl/cxl_rplykv_rme_cda_dvsec.c
   ../test_pool/cxl/cxl_rdfwkw_rme_cda_dvsec.c
   ../test_pool/cxl/cxl_rgvrqc_host_port_coverage.c
-  ../test_pool/cxl/cxl_host_port_rmsd_write_protect.c
+  ../test_pool/cxl/cxl_rvsfpj_rmsd_write_protect.c
+  ../test_pool/cxl/cxl_rdwrks_rmsd_write_protect.c
   ../test_pool/cxl/cxl_rwpgjb_rmsd_write_protect_property.c
   ../test_pool/cxl/cxl_rphcgc_rmsd_full_protect.c
   ../test_pool/cxl/cxl_rfdvzc_tdisp_disable.c

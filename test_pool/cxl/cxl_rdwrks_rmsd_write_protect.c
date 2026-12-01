@@ -26,11 +26,11 @@
 #include "val/include/val_memory.h"
 #include "val/include/val_da.h"
 
-#define TEST_NAME "cxl_host_port_rmsd_write_protect"
-#define TEST_DESC "Check coherent host port registers RMSD write-protect    "
-#define TEST_RULE "RVSFPJ RDWRKS"
+#define TEST_NAME "cxl_rdwrks_rmsd_write_protect"
+#define TEST_DESC "Check combined CXL host-port RMSD write protection"
+#define TEST_RULE "RDWRKS"
 
-#define MAX_RVSFPJ_REG_PER_PORT 64U
+#define MAX_RDWRKS_REG_PER_PORT 64U
 
 typedef struct {
   uint64_t pa;
@@ -38,7 +38,7 @@ typedef struct {
   uint32_t new_value;
   uint8_t requires_link_lock;
   uint8_t access_width; /* 1 for Flex Bus Port controls; 4 for component registers */
-} RVSFPJ_REGISTER_DESC;
+} RDWRKS_REGISTER_DESC;
 
 /* CXL Flex Bus Port Control is 16-bit at DVSEC + 0x0c.  Its adjacent
  * Status register has RW1C bits, so NEVER write the surrounding DWORD.
@@ -57,9 +57,9 @@ typedef struct {
 #define CXL_FLEX_CONTROL_HIGH_256B     (1u << 5)
 #define CXL_FLEX_CONTROL_HIGH_PBR      (1u << 6)
 
-static uint32_t collect_rvsfpj_registers(uint32_t component_index,
+static uint32_t collect_rdwrks_registers(uint32_t component_index,
                                          uint32_t bdf,
-                                         RVSFPJ_REGISTER_DESC *registers,
+                                         RDWRKS_REGISTER_DESC *registers,
                                          uint32_t *count);
 
 /* Program RMECDA_CTL1 through Root PAS and verify the complete readback. */
@@ -98,7 +98,7 @@ compute_toggled_value(uint32_t value, uint32_t mask)
 }
 
 static uint32_t
-append_register(RVSFPJ_REGISTER_DESC *registers,
+append_register(RDWRKS_REGISTER_DESC *registers,
                 uint32_t *count,
                 uint64_t pa,
                 uint32_t toggle_mask)
@@ -108,7 +108,7 @@ append_register(RVSFPJ_REGISTER_DESC *registers,
   if ((registers == NULL) || (count == NULL))
     return ACS_STATUS_ERR;
 
-  if (*count >= MAX_RVSFPJ_REG_PER_PORT)
+  if (*count >= MAX_RDWRKS_REG_PER_PORT)
     return ACS_STATUS_ERR;
 
   index = *count;
@@ -126,7 +126,7 @@ append_register(RVSFPJ_REGISTER_DESC *registers,
 /* Host Bridge controls are in CHBCR, not the RP Component Register BAR. */
 static uint32_t
 collect_host_bridge_registers(uint32_t component_index, uint32_t bdf,
-                              RVSFPJ_REGISTER_DESC *registers, uint32_t *count)
+                              RDWRKS_REGISTER_DESC *registers, uint32_t *count)
 {
   uint32_t host_index, status, capability, port_id, policy, trust;
   uint64_t component_base, cap_base, policy_pa;
@@ -198,14 +198,14 @@ collect_host_bridge_registers(uint32_t component_index, uint32_t bdf,
 }
 
 static uint32_t
-append_byte_register(RVSFPJ_REGISTER_DESC *registers,
+append_byte_register(RDWRKS_REGISTER_DESC *registers,
                      uint32_t *count, uint64_t pa, uint32_t mask)
 {
   uint32_t index;
   uint32_t word;
   uint32_t shift;
 
-  if ((registers == NULL) || (count == NULL) || (*count >= MAX_RVSFPJ_REG_PER_PORT) ||
+  if ((registers == NULL) || (count == NULL) || (*count >= MAX_RDWRKS_REG_PER_PORT) ||
       (mask == 0u) || ((mask & ~0xffu) != 0u))
     return ACS_STATUS_ERR;
 
@@ -224,7 +224,7 @@ append_byte_register(RVSFPJ_REGISTER_DESC *registers,
 
 static uint32_t
 collect_flex_bus_registers(uint32_t bdf,
-                           RVSFPJ_REGISTER_DESC *registers,
+                           RDWRKS_REGISTER_DESC *registers,
                            uint32_t *count)
 {
   uint32_t dvsec_offset = 0u;
@@ -303,7 +303,7 @@ collect_flex_bus_registers(uint32_t bdf,
 
 static uint32_t
 collect_bi_decoder_registers(uint64_t component_base,
-                             RVSFPJ_REGISTER_DESC *registers,
+                             RDWRKS_REGISTER_DESC *registers,
                              uint32_t *count)
 {
   uint64_t cap_base;
@@ -353,9 +353,9 @@ collect_bi_decoder_registers(uint64_t component_base,
 }
 
 static uint32_t
-collect_rvsfpj_registers(uint32_t component_index,
+collect_rdwrks_registers(uint32_t component_index,
                          uint32_t bdf,
-                         RVSFPJ_REGISTER_DESC *registers,
+                         RDWRKS_REGISTER_DESC *registers,
                          uint32_t *count)
 {
   uint64_t component_base = 0u;
@@ -373,7 +373,7 @@ collect_rvsfpj_registers(uint32_t component_index,
   val_print(ACS_PRINT_DEBUG, " Collection count after Flex Bus Port: %u", *count);
   if (status != ACS_STATUS_PASS)
   {
-    val_print(ACS_PRINT_ERR, " RVSFPJ: Flex Bus Port DVSEC collection failed BDF 0x%x", bdf);
+    val_print(ACS_PRINT_ERR, " RDWRKS: Flex Bus Port DVSEC collection failed BDF 0x%x", bdf);
     val_print(ACS_PRINT_ERR, " Collection status 0x%x", status);
     return ACS_STATUS_ERR;
   }
@@ -396,7 +396,7 @@ collect_rvsfpj_registers(uint32_t component_index,
   val_print(ACS_PRINT_DEBUG, " Collection count after BI Decoder: %u", *count);
   if (status != ACS_STATUS_PASS)
   {
-    val_print(ACS_PRINT_ERR, " RVSFPJ: RP BI Decoder Control collection failed BDF 0x%x", bdf);
+    val_print(ACS_PRINT_ERR, " RDWRKS: RP BI Decoder Control collection failed BDF 0x%x", bdf);
     val_print(ACS_PRINT_ERR, " Collection status 0x%x", status);
     return ACS_STATUS_ERR;
   }
@@ -487,6 +487,12 @@ collect_rvsfpj_registers(uint32_t component_index,
   return (*count > 0u) ? ACS_STATUS_PASS : ACS_STATUS_SKIP;
 }
 
+/*
+ * 1. Enable TDISP on each CXL root port with an RME-CDA DVSEC.
+ * 2. Collect the RVSFPJ Flex Bus, Host Bridge HDM/Extended Security and IDE fields,
+ *    together with the additional BI Decoder controls required by RDWRKS.
+ * 3. Check the combined register set and restore registers, link lock and TDISP state.
+ */
 static
 void
 payload(void)
@@ -513,7 +519,7 @@ payload(void)
     uint32_t role;
     uint32_t bdf;
     uint32_t status;
-    RVSFPJ_REGISTER_DESC registers[MAX_RVSFPJ_REG_PER_PORT];
+    RDWRKS_REGISTER_DESC registers[MAX_RDWRKS_REG_PER_PORT];
     uint32_t reg_count = 0u;
 
     role = (uint32_t)val_cxl_get_component_info(CXL_COMPONENT_INFO_ROLE, comp);
@@ -557,9 +563,9 @@ payload(void)
       enabled_here = 1u;
     }
 
-    status = collect_rvsfpj_registers(comp, bdf, registers, &reg_count);
+    status = collect_rdwrks_registers(comp, bdf, registers, &reg_count);
     /* Show partial collection too: discovery failure must not hide coverage. */
-    val_print(ACS_PRINT_DEBUG, " RVSFPJ inventory for BDF 0x%x", bdf);
+    val_print(ACS_PRINT_DEBUG, " RDWRKS inventory for BDF 0x%x", bdf);
     val_print(ACS_PRINT_DEBUG, " Collected register count %u", reg_count);
     for (uint32_t reg_idx = 0; reg_idx < reg_count; ++reg_idx)
     {
@@ -573,7 +579,7 @@ payload(void)
 
     if ((status != ACS_STATUS_PASS) && (status != ACS_STATUS_SKIP))
     {
-      val_print(ACS_PRINT_ERR, " Unable to collect RVSFPJ registers for BDF: 0x%x", bdf);
+      val_print(ACS_PRINT_ERR, " Unable to collect RDWRKS registers for BDF: 0x%x", bdf);
       failure_count++;
       tested_ports = 1u;
       if (enabled_here)
@@ -585,7 +591,7 @@ payload(void)
     {
       /* No applicable registers, or active IDE prevents a safe PCRC stimulus. */
       val_print(ACS_PRINT_INFO,
-                " Skipping RVSFPJ check - no safe register stimulus on BDF: 0x%x",
+                " Skipping RDWRKS check - no safe register stimulus on BDF: 0x%x",
                 bdf);
       if (enabled_here && val_pcie_disable_tdisp(bdf))
       {
@@ -687,7 +693,7 @@ payload(void)
 }
 
 uint32_t
-cxl_host_port_rmsd_write_protect_entry(uint32_t num_pe)
+cxl_rdwrks_rmsd_write_protect_entry(uint32_t num_pe)
 {
   num_pe = 1;
   uint32_t status = ACS_STATUS_FAIL;

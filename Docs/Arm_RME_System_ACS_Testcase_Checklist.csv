@@ -122,7 +122,7 @@ Sl No,Rule ID,Rule Description,Coverage,Notes,Exerciser PAL APIs Used
 121,RDFWKW,A coherent host port that supports RME-CDA implements the Coherent RME-DA DVSEC (RME-CDA DVSEC).,cxl_rdfwkw_rme_cda_dvsec,,
 122,RHMXTF,Coherent host-port system address ranges are controlled by HDM decoders or RMSD-protected registers.,cxl_rhmxtf_host_hdm_decoder,,
 123,RGVRQC,The RME-CDA DVSEC implements the required PCIe register layout.,cxl_rgvrqc_host_port_coverage,,
-124,RVSFPJ,"With CDA TDISP enabled, security-sensitive coherent host-port registers are RMSD write-protect.",cxl_host_port_rmsd_write_protect,,
+124,RVSFPJ,"With CDA TDISP enabled, security-sensitive coherent host-port registers are RMSD write-protect.",cxl_rvsfpj_rmsd_write_protect,,
 125,RPHCGC,"With CDA TDISP enabled, IDE keys, confidential state, and protected payload registers are RMSD full-protect.",cxl_rphcgc_rmsd_full_protect_property,,
 126,RFDVZC,"When RMECDA_CTL1.TDISP_EN transitions from 1 to 0, all IDE Streams transition to IDE Insecure state.",cxl_rfdvzc_tdisp_disable,,
 127,RNYCLL,"When CDA TDISP is disabled, Realm device/host memory requests are rejected.",cxl_rnycll_tdisp_disable_reject,CHI-C2C exerciser VIP required,"pal_exerciser_set_param (CFG_TXN_ATTRIBUTES, EXERCISER_SEC_SID, DMA_ATTRIBUTES, EXERCISER_CXL_CMD_OP, EXERCISER_CXL_CMD_ADDR); pal_exerciser_get_param (EXERCISER_CXL_CMD_DATA0); pal_exerciser_ops (START_DMA, CXL_CMD_START)"
@@ -142,7 +142,7 @@ Sl No,Rule ID,Rule Description,Coverage,Notes,Exerciser PAL APIs Used
 141,RKJYPB,If a CXL RP is not subject to GPC then CXL.cache must be disabled for it using an MSD-protected register.,cxl_rkjypb_cache_disable,,
 142,RPHWMM,A CXL Root Port that implements the RME-CDA DVSEC must comply with CXL-TSP.,cxl_rphwmm_rme_cda_tsp,,
 143,RJXPZP,CXL Root Ports map PAS and MECID to CXL TEE attributes and CKIDs correctly.,cxl_rjxpzp_pas_ckid_mapping,CXL Type-3 endpoint required,
-144,RDWRKS,"With CDA TDISP enabled, CXL Root Port and host bridge security registers are RMSD write-protect.",cxl_host_port_rmsd_write_protect,,
+144,RDWRKS,"With CDA TDISP enabled, CXL Root Port and host bridge security registers are RMSD write-protect.",cxl_rdwrks_rmsd_write_protect,,
 145,RWNPYD,A programming interface that allows read and write access to RNVS must be in the Root PAS.,Not covered,RNVS controls and reported properties are implementation-defined.,
 146,RQCHPW,The system supports a method for permanently blocking write access from application PEs to all RNVS parameters.,rme_rnvs_in_root_pas,,
 147,RLMSSL,The system supports a method for permanently blocking read access from application PEs to RNVS confidential parameters.,Not covered,RNVS controls and reported properties are implementation-defined.,

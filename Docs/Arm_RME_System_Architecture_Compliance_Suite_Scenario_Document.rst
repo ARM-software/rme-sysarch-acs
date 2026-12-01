@@ -1137,7 +1137,7 @@ notes for each rule, see the separate
       - Resets coherency structures state
       - Resets a protected register or any context that was configured by DSM, for example PAS filter or encryption context.
 
-      an RME-CDA coherent device guarantees the following:
+      An RME-CDA coherent device guarantees the following:
 
       - The IDE Stream transitions to Insecure state.
       - All TDIs transition to the TDISP ERROR state and are then permitted to transition to CONFIG_UNLOCKED state, in compliance with [4].
@@ -1157,7 +1157,7 @@ notes for each rule, see the separate
 
   * -
 
-      `cxl_host_port_rmsd_write_protect <../test_pool/cxl/cxl_host_port_rmsd_write_protect.c>`_
+      `cxl_rvsfpj_rmsd_write_protect <../test_pool/cxl/cxl_rvsfpj_rmsd_write_protect.c>`_
 
     -
 
@@ -1177,6 +1177,18 @@ notes for each rule, see the separate
       - Registers that may affect the correctness of IDE functionality, for example error injection controls.
 
       In cases where the coherent host port is a CXL Root Port, this rule also applies to the associated CXL Host bridge.
+
+    -
+
+      1. Enable TDISP and collect selected Flex Bus Port, Host Bridge HDM Global Control, Extended Security Trust Level and applicable IDE Control fields.
+      2. Check RMSD write protection and restore the registers, link lock and TDISP state.
+
+
+  * -
+
+      `cxl_rdwrks_rmsd_write_protect <../test_pool/cxl/cxl_rdwrks_rmsd_write_protect.c>`_
+
+    -
 
       RDWRKS: When RMECDA_CTL1.TDISP_EN==1 for a CXL Root Port, the following registers are RMSD write-protect, in addition to the registers specified in RVSFPJ:
 
