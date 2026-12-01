@@ -169,9 +169,13 @@ MODULE_TEST_DISPATCHER_s g_module_test_table[MODULE_SENTINEL] = {
   [CXL_MODULE_ID] = {
     .module_id = CXL_MODULE_ID,
     .entry = {
-      [CXL_ENTRY_CXL_HOST_PORT_RMSD_WRITE_PROTECT_ENTRY] = {
-        .entry_fn = cxl_host_port_rmsd_write_protect_entry,
-        .test_text = "cxl_host_port_rmsd_write_protect",
+      [CXL_ENTRY_CXL_RVSFPJ_RMSD_WRITE_PROTECT_ENTRY] = {
+        .entry_fn = cxl_rvsfpj_rmsd_write_protect_entry,
+        .test_text = "cxl_rvsfpj_rmsd_write_protect",
+      },
+      [CXL_ENTRY_CXL_RDWRKS_RMSD_WRITE_PROTECT_ENTRY] = {
+        .entry_fn = cxl_rdwrks_rmsd_write_protect_entry,
+        .test_text = "cxl_rdwrks_rmsd_write_protect",
       },
       [CXL_ENTRY_CXL_RBYTYV_ROOT_PORT_PAS_BEHAVIOR_ENTRY] = {
         .entry_fn = cxl_rbytyv_root_port_pas_behavior_entry,
