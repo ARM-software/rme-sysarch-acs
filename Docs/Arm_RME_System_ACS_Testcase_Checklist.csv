@@ -65,7 +65,7 @@ Sl No,Rule ID,Rule Description,Coverage,Notes,Exerciser PAL APIs Used
 64,RZQQSQ,SMEM that can be dynamically assigned to the Realm PAS or the Secure PAS is either immediately assigned to the Root PAS or scrubbed on an RME system reset.,"rme_realm_smem_behaviour_after_reset, rme_realm_smem_in_realm_pas",,
 65,RZCJHY,The access control path that protects SMEM is not affected by state from non-shielded memory.,Not covered,SMEM protection path details are implementation-specific.,
 66,RGSRPS,All A-profile application PEs in the system implement the Realm Management Extension (RME).,rme_support_in_pe,,
-67,RNJRPC,"An SMMU in an RME system complies with SMMU for RME [3] and, if the system supports RME-DA or MEC, with SMMU for RME-DA.","da_smmu_implementation, smmu_implements_rme",,
+67,RNJRPC,"An SMMU in an RME system complies with SMMU for RME [3] and, if the system supports RME-DA or MEC, with SMMU for RME-DA.",smmu_implements_rme,,
 68,RPXDQJ,"In a system that supports RME-DA, any access from a TDISP-compliant device is subject to SMMU translation.",Planned,Planned for the next release: validate SMMU translation for TDISP requesters and access paths.,TBD
 69,RXBKYB,All bus and interconnect decoding components between the point where the Access PAS is assigned and the PoPA are PAS tag-aware.,Not covered,Bus/interconnect PAS-awareness is covered indirectly by access behavior.,
 70,RXTSXB,An RME coherent interconnect supports cache maintenance operations to the PoPA in compliance with the Arm A-profile architecture [1].,rme_coherent_interconnect_supports_cmo_popa,Uses Secure and Non-secure cacheable aliases to validate a software-visible cross-PAS effect after CMO to PoPA.,

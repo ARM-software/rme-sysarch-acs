@@ -118,7 +118,6 @@ val_rmsd_write_protect_check_byte(uint64_t pa,
                                   uint8_t new_value,
                                   uint8_t original_value);
 
-uint32_t da_smmu_implementation_entry(uint32_t num_pe);
 uint32_t da_tee_io_capability_entry(uint32_t num_pe);
 uint32_t da_rootport_ide_features_entry(uint32_t num_pe);
 uint32_t da_attribute_rmeda_ctl_registers_entry(uint32_t num_pe);

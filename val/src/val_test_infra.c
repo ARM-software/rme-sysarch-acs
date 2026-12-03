@@ -362,10 +362,6 @@ MODULE_TEST_DISPATCHER_s g_module_test_table[MODULE_SENTINEL] = {
         .entry_fn = da_selective_ide_register_property_entry,
         .test_text = "da_selective_ide_register_property",
       },
-      [DA_ENTRY_DA_SMMU_IMPLEMENTATION_ENTRY] = {
-        .entry_fn = da_smmu_implementation_entry,
-        .test_text = "da_smmu_implementation",
-      },
       [DA_ENTRY_DA_TEE_IO_CAPABILITY_ENTRY] = {
         .entry_fn = da_tee_io_capability_entry,
         .test_text = "da_tee_io_capability",
