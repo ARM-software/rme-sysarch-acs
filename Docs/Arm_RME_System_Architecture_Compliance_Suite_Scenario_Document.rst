@@ -13,6 +13,11 @@ they validate, and their algorithms. For the coverage status and supporting
 notes for each rule, see the separate
 `RME System ACS Testcase Checklist (CSV) <Arm_RME_System_ACS_Testcase_Checklist.csv>`_.
 
+For CXL IDE setup, prepare and verify the root port and endpoint key-refresh and
+truncation timing before setting RMECDA_CTL1.LINK_STR_LOCK or locking the endpoint
+configuration. Key establishment revalidates these settings without writing
+protected timing registers. Tests must not depend on timing left by earlier tests.
+
 .. list-table::
   :header-rows: 1
   :widths: 20 30 35
@@ -1345,7 +1350,7 @@ notes for each rule, see the separate
 
       1. Select a CHI-C2C-capable CXL root port that exposes the RME-CDA DVSEC and a downstream CHI-C2C exerciser endpoint. Skip the test if no such endpoint is available.
       2. Enable CXL.mem for the endpoint and map the root port configuration space for Root access. Save the original RMECDA_CTL1, RMECDA_CTL3, and RMECDA_CTL4 register values for cleanup.
-      3. Clear RMECDA_CTL1.LINK_STR_LOCK before changing the RID window. Program RMECDA_CTL4.RID_BASE and RMECDA_CTL3.RID_LIMIT to the endpoint TDI Requester ID, set RMECDA_CTL4.RID_RANGE_VALID, and then set RMECDA_CTL1.TDISP_EN and RMECDA_CTL1.LINK_STR_LOCK.
+      3. Clear RMECDA_CTL1.LINK_STR_LOCK before changing the RID window. Program RMECDA_CTL4.RID_BASE and RMECDA_CTL3.RID_LIMIT to the endpoint TDI Requester ID and set RMECDA_CTL4.RID_RANGE_VALID. Prepare and verify IDE timing at both ports while unlocked, then set RMECDA_CTL1.TDISP_EN and RMECDA_CTL1.LINK_STR_LOCK.
       4. Establish an SPDM session, transition the endpoint TDI to RUN, establish the CXL IDE link if supported, and verify that the link IDE stream is Active when IDE is supported.
       5. Configure SMMU mappings and GPT entries for Realm DMA source and destination buffers. Program the exerciser to use untranslated addressing and its own Requester ID.
       6. With the TDI in RUN state, issue device-to-host DMA without explicitly overriding SEC_SID in the exerciser. Verify the DMA completes and the destination buffer matches the source buffer. This acceptance indirectly validates that the device/root complex supplied the TDI Requester ID and Realm identity required by the configured RID window and Realm access policy.

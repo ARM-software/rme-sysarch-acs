@@ -395,17 +395,20 @@ uint32_t val_el3_smmu_gpt_invalidate(smmu_master_attributes_t master_attr)
     g_sid = master_attr.streamid;
     val_el3_mem_barrier();
     idr0 = val_el3_mmio_read(smmu->base + SMMU_ROOT_IDRO);
-    /* BGPTM guarantees that Outer Shareable GPT invalidations reach this
-     * SMMU. Issue our own broadcast so this API also works independently of
-     * val_add_gpt_entry_el3(); the helper includes the completing DSB.
+    /* Prefer register-based invalidation when supported: broadcast support
+     * alone does not ensure that the platform has enabled DVM delivery to
+     * this SMMU.
      */
-    if (idr0 & SMMU_ROOT_IDR0_BGPTM_MASK) {
+    if ((idr0 & SMMU_ROOT_IDR0_RGPTM_MASK) == 0u) {
+        if ((idr0 & SMMU_ROOT_IDR0_BGPTM_MASK) == 0u)
+            return 1;
+
+        /* Broadcast-only SMMUs require platform DVM delivery. The helper
+         * includes the completing DSB.
+         */
         val_el3_tlbi_paallos();
         return 0;
     }
-
-    if ((idr0 & SMMU_ROOT_IDR0_RGPTM_MASK) == 0u)
-        return 1;
 
     timeout = SMMU_REG_POLL_TIMEOUT;
     while (timeout--) {

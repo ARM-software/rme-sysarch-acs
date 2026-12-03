@@ -320,6 +320,8 @@ uint32_t val_cxl_find_downstream_endpoint(uint32_t root_index,
                                           uint32_t *endpoint_index_out);
 uint32_t val_cxl_find_upstream_root_port(uint32_t endpoint_bdf,
                                          uint32_t *root_bdf_out);
+/* Configure/verify timing before LINK_STR_LOCK and endpoint configuration lock. */
+uint32_t val_cxl_ide_prepare_link(uint32_t root_index, uint32_t endpoint_index);
 uint32_t val_cxl_ide_establish_link(uint32_t root_index,
                                    uint32_t endpoint_index,
                                    val_spdm_context_t *context,

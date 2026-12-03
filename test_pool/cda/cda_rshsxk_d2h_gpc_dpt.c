@@ -513,6 +513,13 @@ exercise_rule(const RSHSXK_DEVICE_CONTEXT *device)
     goto cleanup;
   }
 
+  status = val_cxl_ide_prepare_link(device->root_index, device->endpoint_index);
+  if ((status != ACS_STATUS_PASS) && (status != ACS_STATUS_SKIP))
+  {
+    result = status;
+    goto cleanup;
+  }
+
   if (val_cda_set_link_stream_lock(rmecda_cfg_va,
                                    device->rmecda_cap_base,
                                    rmecda_ctl1_orig |
