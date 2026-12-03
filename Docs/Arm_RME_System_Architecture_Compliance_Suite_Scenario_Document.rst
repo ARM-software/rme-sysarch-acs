@@ -647,13 +647,12 @@ notes for each rule, see the separate
 
     -
 
-      RNJRPC: An SMMU in an RME system complies with the `SMMU_RME_Spec`_ specification.
+      RNJRPC: An SMMU in an RME system complies with the `SMMU_RME_Spec`_ specification and, if the system supports RME-DA or MEC, with SMMU for RME-DA.
 
     -
 
-      SMMU must implement RME.
-
-      Check If SMMU_IDR0.RME_IMPL[30] == 0b1.
+      1. Check that each SMMUv3 controller implements RME.
+      2. Check ROOT_IMPL and RME_IMPL in SMMU_ROOT_IDR0.
 
   * -
 
@@ -731,19 +730,6 @@ notes for each rule, see the separate
       3. Reset with LEGACY_TZ_EN enabled. Both RME capability fields must now be zero.
       4. Clear LEGACY_TZ_EN and reset to restore normal mode, including after a check fails.
       5. After the cleanup reset, resume the same test and report one result, preserved in NVM.
-
-  * -
-
-      `da_smmu_implementation <../test_pool/da/da_smmu_implementation.c>`_
-
-    -
-
-      RNJRPC: An SMMU in an RME system complies with the `SMMU_RME_Spec`_ specification and, if the system supports RME-DA or MEC, with SMMU for RME-DA
-
-    -
-
-      1. For each SMMU in the system, check if the ROOT_IDR0 register has RME_IMPL set.
-      2. The expected bit values should be set in SMMU
 
   * -
 
