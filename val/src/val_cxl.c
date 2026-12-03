@@ -34,6 +34,7 @@
 #define CXL_HDM_TARGET_PORT_ID_MASK 0xFFu
 #define CXL_HDM_LOCK_ON_COMMIT_BIT  (1u << 8)
 #define CXL_HDM_CONTROL_WORD        4u
+#define RMECDA_CTL1_LINK_STR_LOCK_MASK (1u << 1)
 
 static CXL_INFO_TABLE *g_cxl_info_table;
 static CXL_COMPONENT_TABLE *g_cxl_component_table;
@@ -1340,6 +1341,195 @@ val_cxl_find_downstream_endpoint(uint32_t root_index,
   return ACS_STATUS_SKIP;
 }
 
+/**
+  @brief Prepare CXL IDE timing before locking the coherent link or endpoint.
+
+  Configure both ports using the negotiated Flit mode and verify the readback.
+  Preserve larger existing delays and the PCRC policy. This operation needs no
+  SPDM session and does not program keys or change RMECDA_CTL1. Repeated calls
+  validate an already prepared link without writes, including while locked.
+
+  @param root_index     Root port component index.
+  @param endpoint_index Endpoint component index.
+  @return ACS_STATUS_PASS on success, ACS_STATUS_SKIP if IDE is absent,
+          ACS_STATUS_FAIL for invalid/protected timing, ACS_STATUS_ERR on error.
+**/
+uint32_t
+val_cxl_ide_prepare_link(uint32_t root_index, uint32_t endpoint_index)
+{
+  const CXL_COMPONENT_ENTRY *root_port = val_cxl_get_component_entry(root_index);
+  const CXL_COMPONENT_ENTRY *endpoint = val_cxl_get_component_entry(endpoint_index);
+  uint32_t endpoint_bdf;
+  uint32_t status;
+  uint32_t ctl1;
+  uint32_t needs_update = 0u;
+  uint32_t pcie_cap_offset;
+  uint32_t pcie_cap_header;
+  uint32_t link_control_status2;
+  uint32_t refresh_cap_offset = CXL_IDE_REG_KEY_REFRESH_CAPABILITY;
+  uint64_t ide_bases[2]; /* RP, EP */
+  uint32_t rx_min[2];
+  uint32_t tx_time[2];
+  uint32_t truncation_cap[2];
+  uint32_t truncation_control[2];
+  uint32_t truncation_shift;
+  uint32_t ide_control[2];
+
+  if ((root_port == NULL) || (endpoint == NULL))
+    return ACS_STATUS_ERR;
+  endpoint_bdf = endpoint->bdf;
+
+  status = val_cxl_ide_capability_base(root_index, &ide_bases[0]);
+  if (status != ACS_STATUS_PASS)
+    return status;
+  status = val_cxl_ide_capability_base(endpoint_index, &ide_bases[1]);
+  if (status != ACS_STATUS_PASS)
+    return status;
+
+  /* CXL 3.1 section 6.2.3: negotiated PCIe Flit mode selects 256B CXL flits.
+   * Config accesses are DWORD aligned; both PCIe fields are in the upper WORD. */
+  if ((val_pcie_find_capability(root_port->bdf, PCIE_CAP, CID_PCIECS,
+                                &pcie_cap_offset) != PCIE_SUCCESS) ||
+      (val_pcie_read_cfg(root_port->bdf, pcie_cap_offset, &pcie_cap_header) !=
+       PCIE_SUCCESS) || (pcie_cap_header == PCIE_UNKNOWN_RESPONSE)) {
+    val_print(ACS_PRINT_ERR, " Cannot determine CXL IDE Flit mode", 0);
+    return ACS_STATUS_FAIL;
+  }
+
+  if ((pcie_cap_header >> 16) & PCIECR_FLIT_MODE_SUPPORTED) {
+    if ((val_pcie_read_cfg(root_port->bdf, pcie_cap_offset + LCTL2R_OFFSET,
+                           &link_control_status2) != PCIE_SUCCESS) ||
+        (link_control_status2 == PCIE_UNKNOWN_RESPONSE)) {
+      val_print(ACS_PRINT_ERR, " Cannot read PCIe Flit Mode Status", 0);
+      return ACS_STATUS_FAIL;
+    }
+    if ((link_control_status2 >> 16) & LSTS2R_FLIT_MODE_STATUS)
+      refresh_cap_offset = CXL_IDE_REG_KEY_REFRESH_CAPABILITY2;
+  }
+  val_print(ACS_PRINT_DEBUG, " IDE timing RP BDF: 0x%x", (uint64_t)root_port->bdf);
+  val_print(ACS_PRINT_DEBUG, " EP BDF: 0x%x", (uint64_t)endpoint_bdf);
+  val_print(ACS_PRINT_DEBUG, " CXL Flit size in bytes: %d",
+            refresh_cap_offset == CXL_IDE_REG_KEY_REFRESH_CAPABILITY2 ? 256u : 68u);
+  truncation_shift = refresh_cap_offset == CXL_IDE_REG_KEY_REFRESH_CAPABILITY2 ?
+                    CXL_IDE_TRUNCATION_DELAY2_SHIFT : 0u;
+
+  /* PCRC participates in the MAC unless disabled. Both ends must agree
+   * before activation; preserve the platform's selected PCRC policy. */
+  for (uint32_t port = 0u; port < 2u; ++port) {
+    ide_control[port] = val_mmio_read(ide_bases[port] + CXL_IDE_REG_CONTROL);
+    if (ide_control[port] == PCIE_UNKNOWN_RESPONSE) {
+      val_print(ACS_PRINT_ERR, " Cannot read IDE Control (0=RP, 1=EP): %d", port);
+      return ACS_STATUS_FAIL;
+    }
+  }
+  val_print(ACS_PRINT_DEBUG, " RP PCRC Disable: %d",
+            ide_control[0] & CXL_IDE_CONTROL_PCRC_DISABLE);
+  val_print(ACS_PRINT_DEBUG, " EP PCRC Disable: %d",
+            ide_control[1] & CXL_IDE_CONTROL_PCRC_DISABLE);
+  if ((ide_control[0] ^ ide_control[1]) & CXL_IDE_CONTROL_PCRC_DISABLE) {
+    val_print(ACS_PRINT_ERR, " RP/EP PCRC Disable mismatch; IDE activation aborted", 0);
+    val_print(ACS_PRINT_ERR, " RP IDE Control: 0x%x", ide_control[0]);
+    val_print(ACS_PRINT_ERR, " EP IDE Control: 0x%x", ide_control[1]);
+    return ACS_STATUS_FAIL;
+  }
+
+  /* Read both receivers before changing either transmitter. */
+  for (uint32_t port = 0u; port < 2u; ++port) {
+    rx_min[port] = val_mmio_read(ide_bases[port] + refresh_cap_offset);
+    tx_time[port] = val_mmio_read(ide_bases[port] + CXL_IDE_REG_KEY_REFRESH_CONTROL);
+    truncation_cap[port] = val_mmio_read(ide_bases[port] + CXL_IDE_REG_TRUNCATION_CAPABILITY);
+    truncation_control[port] = val_mmio_read(ide_bases[port] + CXL_IDE_REG_TRUNCATION_CONTROL);
+    if ((rx_min[port] == PCIE_UNKNOWN_RESPONSE) ||
+        (tx_time[port] == PCIE_UNKNOWN_RESPONSE) ||
+        (truncation_cap[port] == PCIE_UNKNOWN_RESPONSE) ||
+        (truncation_control[port] == PCIE_UNKNOWN_RESPONSE)) {
+      val_print(ACS_PRINT_ERR, " Cannot read IDE timing registers (port %d)", port);
+      return ACS_STATUS_FAIL;
+    }
+  }
+
+  /* RDHNWR makes the RP IDE capability RMSD write-protect when locked.
+   * Validate all timing first so a locked link never receives a partial update.
+   * Already prepared links require only reads during key establishment/reuse.
+   */
+  for (uint32_t port = 0u; port < 2u; ++port) {
+    uint32_t required_delay = (truncation_cap[1u - port] >> truncation_shift) &
+                              CXL_IDE_TRUNCATION_DELAY_MASK;
+
+    if ((tx_time[port] < rx_min[1u - port] + 1u) ||
+        ((truncation_control[port] & CXL_IDE_TRUNCATION_DELAY_MASK) < required_delay))
+      needs_update = 1u;
+  }
+
+  if (needs_update != 0u) {
+    status = val_pcie_read_rmecda_ctl1(root_port->bdf, &ctl1);
+    if ((status != PCIE_SUCCESS) && (status != PCIE_CAP_NOT_FOUND)) {
+      val_print(ACS_PRINT_ERR, " Cannot read IDE link lock for RP 0x%x", root_port->bdf);
+      return ACS_STATUS_ERR;
+    }
+    if ((status == PCIE_SUCCESS) && (ctl1 == PCIE_UNKNOWN_RESPONSE))
+      return ACS_STATUS_ERR;
+    if ((status == PCIE_SUCCESS) && ((ctl1 & RMECDA_CTL1_LINK_STR_LOCK_MASK) != 0u)) {
+      val_print(ACS_PRINT_ERR,
+                " Prepare IDE timing before LINK_STR_LOCK for RP 0x%x", root_port->bdf);
+      return ACS_STATUS_FAIL;
+    }
+  }
+
+  /* Section 11.3.7 requires TX time higher than the peer RX minimum.
+   * Keep larger platform settings. Timing remains configured for later starts. */
+  for (uint32_t port = 0u; port < 2u; ++port) {
+    uint32_t required_time = rx_min[1u - port] + 1u;
+    uint64_t control_addr = ide_bases[port] + CXL_IDE_REG_KEY_REFRESH_CONTROL;
+
+    val_print(ACS_PRINT_DEBUG, " IDE timing transmitter (0=RP, 1=EP): %d", port);
+    val_print(ACS_PRINT_DEBUG, " Peer RX minimum in flits: %d", rx_min[1u - port]);
+    val_print(ACS_PRINT_DEBUG, " TX delay before setup in flits: %d", tx_time[port]);
+    if (tx_time[port] < required_time) {
+      val_mmio_write(control_addr, required_time);
+      tx_time[port] = val_mmio_read(control_addr);
+      if ((tx_time[port] == PCIE_UNKNOWN_RESPONSE) || (tx_time[port] < required_time)) {
+        val_print(ACS_PRINT_ERR, " IDE key refresh timing write failed (port %d)", port);
+        val_print(ACS_PRINT_ERR, " Required TX delay in flits: %d", required_time);
+        val_print(ACS_PRINT_ERR, " TX delay readback: 0x%x", tx_time[port]);
+        return ACS_STATUS_FAIL;
+      }
+    }
+    val_print(ACS_PRINT_DEBUG, " TX delay after setup in flits: %d", tx_time[port]);
+  }
+
+  /* CXL 3.1 sections 8.2.4.22.6/.8: each TX truncation delay must cover
+   * the peer RX minimum. Hardware applies min(Remaining Flits, TX delay)
+   * after TMAC (Equation 11-1); software does not insert the idle flits. */
+  for (uint32_t port = 0u; port < 2u; ++port) {
+    uint32_t required_delay = (truncation_cap[1u - port] >> truncation_shift) &
+                              CXL_IDE_TRUNCATION_DELAY_MASK;
+    uint32_t tx_delay = truncation_control[port] & CXL_IDE_TRUNCATION_DELAY_MASK;
+    uint64_t control_addr = ide_bases[port] + CXL_IDE_REG_TRUNCATION_CONTROL;
+
+    val_print(ACS_PRINT_DEBUG, " IDE truncation transmitter (0=RP, 1=EP): %d", port);
+    val_print(ACS_PRINT_DEBUG, " Peer RX minimum truncation delay in flits: %d", required_delay);
+    val_print(ACS_PRINT_DEBUG, " TX truncation delay before setup in flits: %d", tx_delay);
+    if (tx_delay < required_delay) {
+      uint32_t control = (truncation_control[port] & ~CXL_IDE_TRUNCATION_DELAY_MASK) |
+                         required_delay;
+
+      val_mmio_write(control_addr, control);
+      control = val_mmio_read(control_addr);
+      tx_delay = control & CXL_IDE_TRUNCATION_DELAY_MASK;
+      if ((control == PCIE_UNKNOWN_RESPONSE) || (tx_delay < required_delay)) {
+        val_print(ACS_PRINT_ERR, " IDE truncation delay write failed (port %d)", port);
+        val_print(ACS_PRINT_ERR, " Required TX truncation delay in flits: %d", required_delay);
+        val_print(ACS_PRINT_ERR, " TX truncation control readback: 0x%x", control);
+        return ACS_STATUS_FAIL;
+      }
+    }
+    val_print(ACS_PRINT_DEBUG, " TX truncation delay after setup in flits: %d", tx_delay);
+  }
+
+  return ACS_STATUS_PASS;
+}
+
 #if ENABLE_SPDM
 uint32_t
 val_cxl_ide_establish_link(uint32_t root_index,
@@ -1370,17 +1560,6 @@ val_cxl_ide_establish_link(uint32_t root_index,
   uint32_t endpoint_ide_reg_count = CXL_IDE_KM_IDE_CAP_REG_BLOCK_MAX_COUNT;
   uint32_t endpoint_capability = 0u;
   uint32_t root_capability;
-  uint32_t pcie_cap_offset;
-  uint32_t pcie_cap_header;
-  uint32_t link_control_status2;
-  uint32_t refresh_cap_offset = CXL_IDE_REG_KEY_REFRESH_CAPABILITY;
-  uint64_t ide_bases[2]; /* RP, EP */
-  uint32_t rx_min[2];
-  uint32_t tx_time[2];
-  uint32_t truncation_cap[2];
-  uint32_t truncation_control[2];
-  uint32_t truncation_shift;
-  uint32_t ide_control[2];
 
   if ((context == NULL) || (session_id == 0u))
     return ACS_STATUS_ERR;
@@ -1493,125 +1672,9 @@ val_cxl_ide_establish_link(uint32_t root_index,
   }
   val_print(ACS_PRINT_DEBUG, " Using IDE key mode containment", 0);
 
-  /* CXL 3.1 section 6.2.3: negotiated PCIe Flit mode selects 256B CXL flits.
-   * Config accesses are DWORD aligned; both PCIe fields are in the upper WORD. */
-  if ((val_pcie_find_capability(root_port->bdf, PCIE_CAP, CID_PCIECS,
-                                &pcie_cap_offset) != PCIE_SUCCESS) ||
-      (val_pcie_read_cfg(root_port->bdf, pcie_cap_offset, &pcie_cap_header) !=
-       PCIE_SUCCESS) || (pcie_cap_header == PCIE_UNKNOWN_RESPONSE)) {
-    val_print(ACS_PRINT_ERR, " Cannot determine CXL IDE Flit mode", 0);
-    return ACS_STATUS_FAIL;
-  }
-
-  if ((pcie_cap_header >> 16) & PCIECR_FLIT_MODE_SUPPORTED) {
-    if ((val_pcie_read_cfg(root_port->bdf, pcie_cap_offset + LCTL2R_OFFSET,
-                           &link_control_status2) != PCIE_SUCCESS) ||
-        (link_control_status2 == PCIE_UNKNOWN_RESPONSE)) {
-      val_print(ACS_PRINT_ERR, " Cannot read PCIe Flit Mode Status", 0);
-      return ACS_STATUS_FAIL;
-    }
-    if ((link_control_status2 >> 16) & LSTS2R_FLIT_MODE_STATUS)
-      refresh_cap_offset = CXL_IDE_REG_KEY_REFRESH_CAPABILITY2;
-  }
-  val_print(ACS_PRINT_DEBUG, " IDE timing RP BDF: 0x%x", (uint64_t)root_port->bdf);
-  val_print(ACS_PRINT_DEBUG, " EP BDF: 0x%x", (uint64_t)endpoint_bdf);
-  val_print(ACS_PRINT_DEBUG, " CXL Flit size in bytes: %d",
-            refresh_cap_offset == CXL_IDE_REG_KEY_REFRESH_CAPABILITY2 ? 256u : 68u);
-  truncation_shift = refresh_cap_offset == CXL_IDE_REG_KEY_REFRESH_CAPABILITY2 ?
-                    CXL_IDE_TRUNCATION_DELAY2_SHIFT : 0u;
-
-  status = val_cxl_ide_capability_base(root_index, &ide_bases[0]);
+  status = val_cxl_ide_prepare_link(root_index, endpoint_index);
   if (status != ACS_STATUS_PASS)
     return status;
-  status = val_cxl_ide_capability_base(endpoint_index, &ide_bases[1]);
-  if (status != ACS_STATUS_PASS)
-    return status;
-
-  /* PCRC participates in the MAC unless disabled. Both ends must agree
-   * before activation; preserve the platform's selected PCRC policy. */
-  for (uint32_t port = 0u; port < 2u; ++port) {
-    ide_control[port] = val_mmio_read(ide_bases[port] + CXL_IDE_REG_CONTROL);
-    if (ide_control[port] == PCIE_UNKNOWN_RESPONSE) {
-      val_print(ACS_PRINT_ERR, " Cannot read IDE Control (0=RP, 1=EP): %d", port);
-      return ACS_STATUS_FAIL;
-    }
-  }
-  val_print(ACS_PRINT_DEBUG, " RP PCRC Disable: %d",
-            ide_control[0] & CXL_IDE_CONTROL_PCRC_DISABLE);
-  val_print(ACS_PRINT_DEBUG, " EP PCRC Disable: %d",
-            ide_control[1] & CXL_IDE_CONTROL_PCRC_DISABLE);
-  if ((ide_control[0] ^ ide_control[1]) & CXL_IDE_CONTROL_PCRC_DISABLE) {
-    val_print(ACS_PRINT_ERR, " RP/EP PCRC Disable mismatch; IDE activation aborted", 0);
-    val_print(ACS_PRINT_ERR, " RP IDE Control: 0x%x", ide_control[0]);
-    val_print(ACS_PRINT_ERR, " EP IDE Control: 0x%x", ide_control[1]);
-    return ACS_STATUS_FAIL;
-  }
-
-  /* Read both receivers before changing either transmitter. */
-  for (uint32_t port = 0u; port < 2u; ++port) {
-    rx_min[port] = val_mmio_read(ide_bases[port] + refresh_cap_offset);
-    tx_time[port] = val_mmio_read(ide_bases[port] + CXL_IDE_REG_KEY_REFRESH_CONTROL);
-    truncation_cap[port] = val_mmio_read(ide_bases[port] + CXL_IDE_REG_TRUNCATION_CAPABILITY);
-    truncation_control[port] = val_mmio_read(ide_bases[port] + CXL_IDE_REG_TRUNCATION_CONTROL);
-    if ((rx_min[port] == PCIE_UNKNOWN_RESPONSE) ||
-        (tx_time[port] == PCIE_UNKNOWN_RESPONSE) ||
-        (truncation_cap[port] == PCIE_UNKNOWN_RESPONSE) ||
-        (truncation_control[port] == PCIE_UNKNOWN_RESPONSE)) {
-      val_print(ACS_PRINT_ERR, " Cannot read IDE timing registers (port %d)", port);
-      return ACS_STATUS_FAIL;
-    }
-  }
-
-  /* Section 11.3.7 requires TX time higher than the peer RX minimum.
-   * Keep larger platform settings. Timing remains configured for later starts. */
-  for (uint32_t port = 0u; port < 2u; ++port) {
-    uint32_t required_time = rx_min[1u - port] + 1u;
-    uint64_t control_addr = ide_bases[port] + CXL_IDE_REG_KEY_REFRESH_CONTROL;
-
-    val_print(ACS_PRINT_DEBUG, " IDE timing transmitter (0=RP, 1=EP): %d", port);
-    val_print(ACS_PRINT_DEBUG, " Peer RX minimum in flits: %d", rx_min[1u - port]);
-    val_print(ACS_PRINT_DEBUG, " TX delay before setup in flits: %d", tx_time[port]);
-    if (tx_time[port] < required_time) {
-      val_mmio_write(control_addr, required_time);
-      tx_time[port] = val_mmio_read(control_addr);
-      if ((tx_time[port] == PCIE_UNKNOWN_RESPONSE) || (tx_time[port] < required_time)) {
-        val_print(ACS_PRINT_ERR, " IDE key refresh timing write failed (port %d)", port);
-        val_print(ACS_PRINT_ERR, " Required TX delay in flits: %d", required_time);
-        val_print(ACS_PRINT_ERR, " TX delay readback: 0x%x", tx_time[port]);
-        return ACS_STATUS_FAIL;
-      }
-    }
-    val_print(ACS_PRINT_DEBUG, " TX delay after setup in flits: %d", tx_time[port]);
-  }
-
-  /* CXL 3.1 sections 8.2.4.22.6/.8: each TX truncation delay must cover
-   * the peer RX minimum. Hardware applies min(Remaining Flits, TX delay)
-   * after TMAC (Equation 11-1); software does not insert the idle flits. */
-  for (uint32_t port = 0u; port < 2u; ++port) {
-    uint32_t required_delay = (truncation_cap[1u - port] >> truncation_shift) &
-                              CXL_IDE_TRUNCATION_DELAY_MASK;
-    uint32_t tx_delay = truncation_control[port] & CXL_IDE_TRUNCATION_DELAY_MASK;
-    uint64_t control_addr = ide_bases[port] + CXL_IDE_REG_TRUNCATION_CONTROL;
-
-    val_print(ACS_PRINT_DEBUG, " IDE truncation transmitter (0=RP, 1=EP): %d", port);
-    val_print(ACS_PRINT_DEBUG, " Peer RX minimum truncation delay in flits: %d", required_delay);
-    val_print(ACS_PRINT_DEBUG, " TX truncation delay before setup in flits: %d", tx_delay);
-    if (tx_delay < required_delay) {
-      uint32_t control = (truncation_control[port] & ~CXL_IDE_TRUNCATION_DELAY_MASK) |
-                         required_delay;
-
-      val_mmio_write(control_addr, control);
-      control = val_mmio_read(control_addr);
-      tx_delay = control & CXL_IDE_TRUNCATION_DELAY_MASK;
-      if ((control == PCIE_UNKNOWN_RESPONSE) || (tx_delay < required_delay)) {
-        val_print(ACS_PRINT_ERR, " IDE truncation delay write failed (port %d)", port);
-        val_print(ACS_PRINT_ERR, " Required TX truncation delay in flits: %d", required_delay);
-        val_print(ACS_PRINT_ERR, " TX truncation control readback: 0x%x", control);
-        return ACS_STATUS_FAIL;
-      }
-    }
-    val_print(ACS_PRINT_DEBUG, " TX truncation delay after setup in flits: %d", tx_delay);
-  }
 
   kp_ack_status = 0xffu; /* No acknowledgement if transport fails. */
   status = val_spdm_send_cxl_ide_km_key_prog(context,

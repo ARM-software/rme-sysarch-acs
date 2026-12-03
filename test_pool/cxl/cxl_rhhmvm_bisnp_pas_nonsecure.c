@@ -644,6 +644,13 @@ candidate_cleanup:
       goto cleanup;
     }
 
+    status = val_cxl_ide_prepare_link(context.root_index, context.endpoint_index);
+    if ((status != ACS_STATUS_PASS) && (status != ACS_STATUS_SKIP))
+    {
+      val_set_status(pe_index, "FAIL", 20);
+      goto cleanup;
+    }
+
     /* Restore the original control even if programming or readback fails. */
     context.rmecda_ctl1_valid = 1u;
     if (val_pcie_enable_tdisp(table->component[context.root_index].bdf) ||

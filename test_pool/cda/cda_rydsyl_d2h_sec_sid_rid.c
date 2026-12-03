@@ -464,6 +464,15 @@ prepare_context(RYDSYL_CONTEXT *context)
       continue;
     }
 
+    /* Program IDE timing while the RP capability is still writable. */
+    status = val_cxl_ide_prepare_link(candidate.root_index, candidate.endpoint_index);
+    if ((status != ACS_STATUS_PASS) && (status != ACS_STATUS_SKIP))
+    {
+      if (restore_rmecda_registers(&candidate) != ACS_STATUS_PASS)
+        return ACS_STATUS_ERR;
+      return status;
+    }
+
     ctl1 = candidate.rmecda_ctl1_orig |
            RMECDA_CTL1_TDISP_EN_MASK |
            RMECDA_CTL1_LINK_STR_LOCK_MASK;

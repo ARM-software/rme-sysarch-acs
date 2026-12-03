@@ -501,6 +501,13 @@ exercise_rule(const RYJVJR_DEVICE_CONTEXT *device)
     goto cleanup;
   }
 
+  status = val_cxl_ide_prepare_link(device->root_index, device->endpoint_index);
+  if ((status != ACS_STATUS_PASS) && (status != ACS_STATUS_SKIP))
+  {
+    result = status;
+    goto cleanup;
+  }
+
   /* Permit Realm device-to-host requests over the protected link. */
   root_cda_configured = 1u;
   if (val_cda_set_link_stream_lock(rmecda_cfg_va,

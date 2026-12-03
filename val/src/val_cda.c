@@ -697,6 +697,7 @@ val_cda_prepare_dcm_window_internal(
     uint32_t dev_properties;
     uint32_t ctl1_programmed;
     uint32_t ctl1_readback;
+    uint32_t status;
 
     val_cda_init_dcm_window_context(decoder_index, &candidate);
     root_port = &table->component[root_idx];
@@ -807,6 +808,14 @@ val_cda_prepare_dcm_window_internal(
               candidate.endpoint_decoder.global_control);
     val_print(ACS_PRINT_DEBUG, " CDA: endpoint HDM global control after setup 0x%x",
               val_mmio_read(candidate.endpoint_decoder.cap_base + CXL_HDM_GLOBAL_CTRL_OFFSET));
+
+    status = val_cxl_ide_prepare_link(candidate.root_index, candidate.endpoint_index);
+    if ((status != ACS_STATUS_PASS) && (status != ACS_STATUS_SKIP))
+    {
+      if (val_cda_restore_dcm_window(&candidate) != ACS_STATUS_PASS)
+        return ACS_STATUS_ERR;
+      return status;
+    }
 
     ctl1_programmed = candidate.rmecda_ctl1_orig |
                       RMECDA_CTL1_TDISP_EN_MASK |

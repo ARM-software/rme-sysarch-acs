@@ -691,6 +691,15 @@ prepare_context(RQRMSC_CONTEXT *context)
                 (uint64_t)ctl4_readback);
     }
 
+    /* Program IDE timing while the RP capability is still writable. */
+    status = val_cxl_ide_prepare_link(candidate.root_index, candidate.endpoint_index);
+    if ((status != ACS_STATUS_PASS) && (status != ACS_STATUS_SKIP))
+    {
+      if (restore_context_state(&candidate) != ACS_STATUS_PASS)
+        return ACS_STATUS_ERR;
+      return status;
+    }
+
     ctl1_programmed = candidate.rmecda_ctl1_orig |
                       RMECDA_CTL1_TDISP_EN_MASK;
     status = val_cda_set_link_stream_lock(candidate.rmecda_cfg_va,
