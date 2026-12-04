@@ -231,6 +231,8 @@ payload(void)
   uint32_t control_readback = 0;
   uint64_t endpoint_base = 0u;
   uint64_t endpoint_size = 0u;
+  uint64_t original_gpi = 0u;
+  uint32_t gpt_restore_required = 0u;
 
   val_memory_set(&context, sizeof(context), 0);
 
@@ -421,6 +423,19 @@ payload(void)
     goto restore;
   }
 
+  /* Permit Realm traffic through GPC before testing the CXL link gate. */
+  if (val_get_gpt_entry_el3(context.window_base, &original_gpi))
+  {
+    val_set_status(pe_index, "FAIL", 22);
+    goto restore;
+  }
+  gpt_restore_required = 1u;
+  if (val_add_gpt_entry_el3(context.window_base, GPT_REALM))
+  {
+    val_set_status(pe_index, "FAIL", 22);
+    goto restore;
+  }
+
   /* Permit Realm accesses while establishing a known encryption context. */
   if (write_from_root(cfg_va + rmecda_cap_base + RMECDA_CTL1_OFFSET,
                       rmecda_ctl1_original | TDISP_EN_MASK | LINK_STR_LOCK_MASK) !=
@@ -553,6 +568,13 @@ payload(void)
   }
   shared_data->exception_generated = CLEAR;
 
+  /* Keep GPC permissive for the Non-secure control access too. */
+  if (val_add_gpt_entry_el3(context.window_base, GPT_NONSECURE))
+  {
+    val_set_status(pe_index, "FAIL", 23);
+    goto restore;
+  }
+
   control_pattern = REALM_BASELINE ^ 0x33333333u;
   shared_data->exception_expected = CLEAR;
   shared_data->num_access = 2;
@@ -580,6 +602,14 @@ payload(void)
   result = ACS_STATUS_PASS;
 
 restore:
+  if (gpt_restore_required != 0u &&
+      val_add_gpt_entry_el3(context.window_base, original_gpi))
+  {
+    val_print(ACS_PRINT_ERR, " RWYVCQ: failed to restore GPT permissions", 0);
+    val_set_status(pe_index, "FAIL", 24);
+    result = ACS_STATUS_FAIL;
+  }
+
   if (rmecda_ctl1_saved != 0u &&
       write_from_root(cfg_va + rmecda_cap_base + RMECDA_CTL1_OFFSET,
                        rmecda_ctl1_original) != ACS_STATUS_PASS)
