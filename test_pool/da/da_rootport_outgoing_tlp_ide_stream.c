@@ -69,7 +69,9 @@ payload(void)
   uint64_t cfg_addr;
   uint32_t str_index;
   uint32_t device_id, its_id;
-  uint32_t smmu_enabled, smmu_mapped;
+  uint32_t smmu_enabled, smmu_map_attempted;
+  uint32_t stop_testing = 0;
+  uint64_t saved_vttbr;
   uint32_t page_size = val_memory_page_size();
   uint32_t tbl_index, dp_type, dsf_bdf;
   uint64_t Bar_Base, rp_data, va;
@@ -131,7 +133,7 @@ payload(void)
       dram_buf_in_virt2 = NULL;
       dram_buf_in_phys = 0;
       smmu_enabled = 0;
-      smmu_mapped = 0;
+      smmu_map_attempted = 0;
       val_memory_set(&pgt_desc, sizeof(pgt_desc), 0);
 
       /* if init fail moves to next exerciser */
@@ -194,6 +196,9 @@ payload(void)
           test_fail++;
           goto cleanup_instance;
       }
+
+      /* Preserve the function's configuration offset within the mapped page. */
+      va1 += cfg_addr & (val_get_min_tg() - 1u);
 
       shared_data->num_access = 1;
       shared_data->shared_data_access[0].addr = va1 + da_cap_base + RMEDA_CTL2;
@@ -350,18 +355,20 @@ payload(void)
           goto cleanup_instance;
       }
       /* Write pgt_base to the VTTBR register so that EL3 can update while programming STE */
+      saved_vttbr = val_pe_reg_read(VTTBR);
       val_pe_reg_write(VTTBR, pgt_desc.pgt_base);
 
       /* Enable the stage2 mapping for Realm SMMU Transaction */
       master.stage2 = 1;
       val_print(ACS_PRINT_DEBUG, " Stream ID: 0x%lx", master.streamid);
+      /* A failed map can still leave a partially configured Realm context. */
+      smmu_map_attempted = 1;
       if (val_smmu_rlm_map_el3(&master, &pgt_desc))
       {
           val_print(ACS_PRINT_ERR, " Failed to map SMMU for instance %4x", instance);
           test_fail++;
           goto cleanup_instance;
       }
-      smmu_mapped = 1;
       /* The device read requires the RP to send data completions to the Endpoint. */
       val_exerciser_set_param(DMA_ATTRIBUTES, (uint64_t)dram_buf_in_virt, dma_len, instance);
       if (val_exerciser_ops(START_DMA, EDMA_TO_DEVICE, instance))
@@ -408,8 +415,26 @@ payload(void)
       test_skip = 0;
 
 cleanup_instance:
-      if (smmu_mapped)
-          val_smmu_unmap(master);
+      if (smmu_map_attempted)
+      {
+          val_pe_reg_write(VTTBR, saved_vttbr);
+          if (val_smmu_rlm_unmap_el3(&master))
+          {
+              val_print(ACS_PRINT_ERR, " Realm unmap failed; retaining DMA resources", 0);
+              test_fail++;
+              stop_testing = 1;
+              goto cleanup_ide;
+          }
+      }
+
+      /* Release the Realm tables only after the stream no longer references them. */
+      if (pgt_desc.pgt_base && val_rlm_pgt_destroy(&pgt_desc))
+      {
+          val_print(ACS_PRINT_ERR, " Realm table cleanup failed; retaining DMA buffer", 0);
+          test_fail++;
+          stop_testing = 1;
+          goto cleanup_ide;
+      }
 
       if (smmu_enabled)
           (void)val_smmu_disable(master.smmu_index);
@@ -441,6 +466,7 @@ cleanup_instance:
           val_memory_free_pages(dram_buf_in_virt, TEST_DATA_NUM_PAGES);
       }
 
+cleanup_ide:
       /* Shared cleanup stops TDISP and IDE keys, then closes SPDM. */
       if (val_device_unlock(bdf) != ACS_STATUS_PASS)
           test_fail++;
@@ -450,6 +476,8 @@ cleanup_tdisp:
           val_print(ACS_PRINT_ERR, " Failed to disable TDISP for BDF: 0x%x", rp_bdf);
           test_fail++;
       }
+      if (stop_testing)
+          break;
   }
 
   /* Require the successful-traffic phase before checking rejection. */
@@ -532,6 +560,9 @@ cleanup_tdisp:
               test_fail++;
               goto cleanup_unlock_rp;
           }
+          /* Read the BAR itself, rather than the start of its mapped page. */
+          va += Bar_Base & (val_get_min_tg() - 1u);
+
           shared_data->num_access = 1;
           shared_data->shared_data_access[0].addr = va;
           shared_data->shared_data_access[0].access_type = READ_DATA;
