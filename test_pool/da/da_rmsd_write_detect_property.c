@@ -206,7 +206,7 @@ payload(void)
                   goto cleanup_port;
               }
 
-              status = val_device_lock(ep_bdf);
+              status = val_device_lock(ep_bdf, 0u);
               if (status)
               {
                   val_print(ACS_PRINT_ERR, " TDISP RUN state fail for BDF: 0x%x", ep_bdf);

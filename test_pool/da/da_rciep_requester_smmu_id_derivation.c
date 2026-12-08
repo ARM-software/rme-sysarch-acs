@@ -141,7 +141,7 @@ payload(void)
       }
 
       /* An RCiEP uses its TDI session without an upstream RP IDE stream. */
-      status = val_device_lock(bdf);
+      status = val_device_lock(bdf, 0u);
       if (status != ACS_STATUS_PASS)
       {
           if (status == ACS_STATUS_SKIP)

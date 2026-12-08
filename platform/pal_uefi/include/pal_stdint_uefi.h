@@ -20,6 +20,9 @@
 
 #include <Base.h>
 
+/* Standard integer limit used by shared test code. */
+#define UINT64_MAX MAX_UINT64
+
 typedef INT8    int8_t;
 typedef INT16   int16_t;
 typedef INT32   int32_t;

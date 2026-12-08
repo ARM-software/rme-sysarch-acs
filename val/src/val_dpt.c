@@ -219,9 +219,11 @@ val_dpt_ide_stop(uint32_t ep_bdf, uint32_t rp_bdf, uint32_t ep_count,
    * streams are disabled, and continue cleanup after a teardown error.
    */
   /* Clear the function field to disable the shared stream through Function 0. */
-  if (val_ide_set_sel_stream(ep_bdf & ~0xffu, ep_count, 0))
+  if (val_ide_set_sel_stream(ep_bdf & ~0xffu, ep_count,
+                             SEL_IDE_STREAM_ENABLE_MASK, 0u))
     status = ACS_STATUS_ERR;
-  if (val_ide_set_sel_stream(rp_bdf, count, 0))
+  if (val_ide_set_sel_stream(rp_bdf, count,
+                             SEL_IDE_STREAM_ENABLE_MASK, 0u))
     status = ACS_STATUS_ERR;
   else if (val_ide_program_address_range(rp_bdf, count, 0, 0, 0))
     status = ACS_STATUS_ERR;
@@ -246,7 +248,7 @@ val_dpt_ide_setup_target(uint32_t ep_bdf, uint32_t rp_bdf, uint32_t req_rp_bdf,
      * val_device_lock reuses that stream's session, retaining this TDI's ID.
      */
     *active_count = 1u;
-    return val_device_lock(ep_bdf);
+    return val_device_lock(ep_bdf, 0u);
   }
   if (!size || bar > ~(uint64_t)0 - (size - 1u) ||
       val_ide_get_num_sel_str(ide_bdf, &ep_streams) || ep_streams < 1u ||
@@ -260,7 +262,8 @@ val_dpt_ide_setup_target(uint32_t ep_bdf, uint32_t rp_bdf, uint32_t req_rp_bdf,
    * stream afterwards invalidates its active keys and IVs (PCIe 6.33.8).
    * Stream establishment preserves this association while configuring the RID.
    */
-  if (val_ide_set_sel_stream(rp_bdf, count, 0) ||
+  if (val_ide_set_sel_stream(rp_bdf, count,
+                             SEL_IDE_STREAM_ENABLE_MASK, 0u) ||
       val_ide_program_address_range(rp_bdf, count, bar, bar + size - 1u, 1))
     return ACS_STATUS_ERR;
 
@@ -284,7 +287,7 @@ val_dpt_ide_setup_target(uint32_t ep_bdf, uint32_t rp_bdf, uint32_t req_rp_bdf,
   }
 
   if (ep_state != STREAM_STATE_SECURE || rp_state != STREAM_STATE_SECURE ||
-      val_ide_set_sel_stream_lock(rp_bdf, count, 1) || val_device_lock(ep_bdf))
+      val_ide_set_sel_stream_lock(rp_bdf, count, 1) || val_device_lock(ep_bdf, 0u))
     return ACS_STATUS_ERR;
 
   return ACS_STATUS_PASS;

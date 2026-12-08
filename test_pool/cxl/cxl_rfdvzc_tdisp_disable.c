@@ -346,7 +346,8 @@ payload(void)
                         " Unable to enable TDISP for BDF: 0x%x",
                         bdf);
               failure_count++;
-              status = val_ide_set_sel_stream(bdf, sel_index, 0);
+              status = val_ide_set_sel_stream(bdf, sel_index,
+                                              SEL_IDE_STREAM_ENABLE_MASK, 0u);
               if (status)
               {
                   val_print(ACS_PRINT_ERR,
@@ -382,7 +383,8 @@ payload(void)
               failure_count++;
           }
 
-          status = val_ide_set_sel_stream(bdf, sel_index, 0);
+          status = val_ide_set_sel_stream(bdf, sel_index,
+                                          SEL_IDE_STREAM_ENABLE_MASK, 0u);
           if (status)
           {
               val_print(ACS_PRINT_ERR, " Failed to disable selective stream %u", sel_index);

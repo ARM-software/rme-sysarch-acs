@@ -137,6 +137,7 @@ uint32_t val_change_security_state_el3(int sec_state);
 void write_gpr_and_reset(void);
 uint32_t check_gpr_after_reset(void);
 uint32_t val_smmu_check_rmeda_el3(uint64_t smmu_base);
+uint32_t val_smmu_get_ridr3_el3(uint64_t smmu_base, uint32_t *r_idr3);
 uint32_t val_rlm_smmu_init(uint64_t num_smmu, uint64_t *smmu_base_arr);
 uint32_t val_smmu_rlm_map_el3(smmu_master_attributes_t *smmu_attr, pgt_descriptor_t *pgt_attr);
 uint32_t val_smmu_rlm_unmap_el3(smmu_master_attributes_t *smmu_attr);

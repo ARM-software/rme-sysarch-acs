@@ -521,6 +521,33 @@ uint32_t val_smmu_check_rmeda_el3(uint64_t smmu_base)
 }
 
 /**
+ *  @brief  Read SMMU_R_IDR3 through EL3, where the Realm register page is accessible.
+ *
+ *  @param  smmu_base  Base address of the SMMU register frame.
+ *  @param  r_idr3     Receives the SMMU_R_IDR3 value.
+ *
+ *  @return 0 on success, 1 on error.
+ */
+uint32_t
+val_smmu_get_ridr3_el3(uint64_t smmu_base, uint32_t *r_idr3)
+{
+  if (r_idr3 == NULL)
+    return 1;
+
+  UserCallSMC(ARM_ACS_SMC_FID, SMMU_CONFIG_SERVICE, SMMU_GET_R_IDR3, smmu_base, 0);
+
+  if (shared_data->status_code != 0)
+  {
+    if (val_pe_get_index_mpid(val_pe_get_mpid()) == 0)
+      val_print(ACS_PRINT_ERR, " EL3: Failed to read SMMU_R_IDR3", 0);
+    return 1;
+  }
+
+  *r_idr3 = (uint32_t)shared_data->shared_data_access[0].data;
+  return 0;
+}
+
+/**
  *  @brief  This API is used to initialise the REALM page table for SMMU in el3.
  *          Returns 1 on error, 0 on success.
  *  @return 1 on error, 0 on success
@@ -613,6 +640,9 @@ uint32_t val_smmu_rlm_unmap_el3(smmu_master_attributes_t *smmu_attr)
  */
 uint32_t val_smmu_gpt_invalidate_el3(smmu_master_attributes_t *smmu_attr)
 {
+  if (smmu_attr == NULL)
+    return 1;
+
   UserCallSMC(ARM_ACS_SMC_FID, SMMU_CONFIG_SERVICE, SMMU_RLM_GPT_INV,
               (uint64_t)smmu_attr, 0);
   if (val_pe_get_index_mpid(val_pe_get_mpid()) != 0)

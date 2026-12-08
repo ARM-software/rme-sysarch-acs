@@ -130,10 +130,12 @@ pal_exerciser_find_error_injection_capability (
   {
     Data = pal_mmio_read(Ecam + pal_exerciser_get_pcie_config_offset(Bdf) + NxtPtr);
     TempId = Data & IdMask;
+
     /* Check for DEVSEC capability ID */
     if (TempId == DVSEC){
         Data = pal_mmio_read(Ecam + pal_exerciser_get_pcie_config_offset(Bdf) + NxtPtr + DVSEC_CTRL);
         TempId = Data & IdMask;
+
         /* Check for DVSEC_ID in Control register*/
         if (TempId == 0x1){
             *Offset = NxtPtr;
@@ -347,8 +349,12 @@ UINT32 pal_exerciser_set_param (
         pal_mmio_write(Base + ATSCTL, Data);
         return 0;
 
-      default:
-          return 1;
+    case EXERCISER_TEE_ATTRIBUTES:
+        pal_mmio_write(Base + TEE_ATTR_CTL, (UINT32)Value1 & EXERCISER_TEE_ATTR_MASK);
+        return 0;
+
+    default:
+        return 1;
   }
 }
 
@@ -399,6 +405,11 @@ pal_exerciser_get_param (
       case MSIX_ATTRIBUTES:
           *Value1 = pal_mmio_read(Base + MSICTL);
           return pal_mmio_read(Base + MSICTL) | MASK_BIT;
+      case EXERCISER_TEE_ATTRIBUTES:
+          /* Read back the programmed T/XT control and DMA control register. */
+          *Value1 = pal_mmio_read(Base + TEE_ATTR_CTL);
+          *Value2 = pal_mmio_read(Base + DMACTL1);
+          return 0;
       case ATS_RES_ATTRIBUTES:
           *Value1 = (UINT64)pal_mmio_read(Base + ATS_ADDR);
           *Value1 |= (UINT64)pal_mmio_read(Base + ATS_ADDR + 4) << 32;
@@ -865,6 +876,7 @@ pal_exerciser_get_data (
 
               if (((EcamBAR >> BAR_MDT_SHIFT) & BAR_MDT_MASK) == BITS_64)
               {
+
                   /* Adjust the index to skip next sequential BAR */
                   Index++;
               }

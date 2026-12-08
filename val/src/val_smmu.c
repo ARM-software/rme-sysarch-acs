@@ -467,3 +467,55 @@ val_smmu_execute_tests(uint32_t num_pe)
 
   return status;
 }
+
+/** Read Realm IDR3 by controller index; SMMUv2 returns SKIP. */
+uint32_t
+val_smmu_read_r_idr3(uint32_t smmu_index, uint32_t *r_idr3)
+{
+  uint64_t smmu_base;
+
+  if ((r_idr3 == NULL) || (smmu_index >= val_smmu_get_info(SMMU_NUM_CTRL, 0)))
+    return ACS_STATUS_ERR;
+
+  if (val_smmu_get_info(SMMU_CTRL_ARCH_MAJOR_REV, smmu_index) == 2u)
+    return ACS_STATUS_SKIP;
+
+  smmu_base = val_smmu_get_info(SMMU_CTRL_BASE, smmu_index);
+  if ((smmu_base == 0u) || val_smmu_get_ridr3_el3(smmu_base, r_idr3))
+    return ACS_STATUS_ERR;
+
+  return ACS_STATUS_PASS;
+}
+
+/** Report XT support across all controllers, propagating register-read errors. */
+uint32_t
+val_smmu_system_has_xt(uint32_t *has_xt)
+{
+  uint32_t num_smmu;
+  uint32_t r_idr3;
+  uint32_t status;
+
+  if (has_xt == NULL)
+    return ACS_STATUS_ERR;
+
+  *has_xt  = 0u;
+  num_smmu = val_smmu_get_info(SMMU_NUM_CTRL, 0);
+  if (num_smmu == 0u)
+    return ACS_STATUS_SKIP;
+
+  for (uint32_t index = 0u; index < num_smmu; ++index)
+  {
+    status = val_smmu_read_r_idr3(index, &r_idr3);
+    if (status == ACS_STATUS_SKIP)
+      continue;
+    if (status != ACS_STATUS_PASS)
+      return status;
+
+    val_print(ACS_PRINT_DEBUG, " SMMU index: %u", index);
+    val_print(ACS_PRINT_DEBUG, " SMMU_R_IDR3: 0x%x", r_idr3);
+    if ((r_idr3 & SMMU_R_IDR3_XT_MASK) != 0u)
+      *has_xt = 1u;
+  }
+
+  return ACS_STATUS_PASS;
+}

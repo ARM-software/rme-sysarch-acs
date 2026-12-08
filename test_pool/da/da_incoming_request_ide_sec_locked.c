@@ -200,7 +200,7 @@ payload(void)
           test_fail++;
           goto cleanup_instance;
       }
-      if (val_device_lock(bdf))
+      if (val_device_lock(bdf, 0u))
       {
           val_print(ACS_PRINT_ERR, " Failed to lock the device: 0x%lx", bdf);
           test_fail++;

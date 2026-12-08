@@ -106,6 +106,7 @@ pal_is_bdf_exerciser(uint32_t bdf)
 **/
 uint32_t pal_exerciser_set_param(EXERCISER_PARAM_TYPE Type, uint64_t Value1, uint64_t Value2, uint32_t Bdf)
 {
+
  /* Below code is not applicable for Bare-metal
   * Only for FVP OOB experience
   */
@@ -276,6 +277,10 @@ uint32_t pal_exerciser_set_param(EXERCISER_PARAM_TYPE Type, uint64_t Value1, uin
         pal_mmio_write(Base + ATSCTL, Data);
         return 0;
 
+      case EXERCISER_TEE_ATTRIBUTES:
+          pal_mmio_write(Base + TEE_ATTR_CTL, (uint32_t)Value1 & EXERCISER_TEE_ATTR_MASK);
+          return 0;
+
       default:
           return 1;
   }
@@ -408,6 +413,11 @@ uint32_t pal_exerciser_get_param(EXERCISER_PARAM_TYPE Type, uint64_t *Value1, ui
       case MSIX_ATTRIBUTES:
           *Value1 = pal_mmio_read(Base + MSICTL);
           return pal_mmio_read(Base + MSICTL) | MASK_BIT;
+      case EXERCISER_TEE_ATTRIBUTES:
+          /* Read back the programmed T/XT control and DMA control register. */
+          *Value1 = pal_mmio_read(Base + TEE_ATTR_CTL);
+          *Value2 = pal_mmio_read(Base + DMACTL1);
+          return 0;
       case ATS_RES_ATTRIBUTES:
           *Value1 = (uint64_t)pal_mmio_read(Base + ATS_ADDR);
           *Value1 |= (uint64_t)pal_mmio_read(Base + ATS_ADDR + 4) << 32;
@@ -447,6 +457,7 @@ uint32_t pal_exerciser_get_param(EXERCISER_PARAM_TYPE Type, uint64_t *Value1, ui
 **/
 uint32_t pal_exerciser_get_state(EXERCISER_STATE *State, uint32_t Bdf)
 {
+
    /* Below code is not applicable for Bare-metal
     * Only for FVP OOB experience
     */
@@ -751,6 +762,7 @@ uint32_t pal_exerciser_set_state (EXERCISER_STATE State, uint64_t *Value, uint32
 **/
 uint32_t pal_exerciser_get_data(EXERCISER_DATA_TYPE Type, exerciser_data_t *Data, uint32_t Bdf, uint64_t Ecam)
 {
+
  /* Below code is not applicable for Bare-metal
   * Only for FVP OOB experience
   */
@@ -804,6 +816,7 @@ uint32_t pal_exerciser_get_data(EXERCISER_DATA_TYPE Type, exerciser_data_t *Data
 
               if (((EcamBAR >> BAR_MDT_SHIFT) & BAR_MDT_MASK) == BITS_64)
               {
+
                   /* Adjust the index to skip next sequential BAR */
                   Index++;
               }

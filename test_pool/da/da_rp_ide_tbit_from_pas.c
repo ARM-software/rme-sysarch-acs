@@ -73,7 +73,8 @@ perform_bar_access_from_pas(uint32_t bdf, uint32_t rp_bdf, uint64_t bar_base,
       if (val_pcie_get_bar_index(bdf, bar_base, &bar_index) ||
           val_pcie_get_memory_bar_size(bdf, bar_index, &bar_size) ||
           !bar_size || bar_base > ~(uint64_t)0 - (bar_size - 1u) ||
-          val_ide_set_sel_stream(rp_bdf, stream, 0))
+          val_ide_set_sel_stream(rp_bdf, stream,
+                                 SEL_IDE_STREAM_ENABLE_MASK, 0u))
           goto cleanup;
 
       /* Include partial programming in cleanup. */
@@ -95,7 +96,7 @@ perform_bar_access_from_pas(uint32_t bdf, uint32_t rp_bdf, uint64_t bar_base,
           goto cleanup;
 
       lock_attempted = 1;
-      if (val_ide_set_sel_stream_lock(rp_bdf, stream, 1) || val_device_lock(bdf))
+      if (val_ide_set_sel_stream_lock(rp_bdf, stream, 1) || val_device_lock(bdf, 0u))
           goto cleanup;
   }
 
@@ -124,7 +125,8 @@ cleanup:
       result = ACS_STATUS_FAIL;
   if (address_configured)
   {
-      if (val_ide_set_sel_stream(rp_bdf, stream, 0))
+      if (val_ide_set_sel_stream(rp_bdf, stream,
+                                 SEL_IDE_STREAM_ENABLE_MASK, 0u))
           result = ACS_STATUS_FAIL;
       if (val_ide_program_address_range(rp_bdf, stream, 0, 0, 0))
           result = ACS_STATUS_FAIL;

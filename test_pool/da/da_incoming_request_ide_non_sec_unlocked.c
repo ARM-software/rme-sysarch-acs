@@ -122,7 +122,7 @@ payload(void)
       }
 
       /* A Secure but Unlocked RP stream does not satisfy RKZBHV. */
-      if (val_device_lock(bdf))
+      if (val_device_lock(bdf, 0u))
       {
           val_print(ACS_PRINT_ERR, " Failed to lock the device: 0x%lx", bdf);
           test_fail++;

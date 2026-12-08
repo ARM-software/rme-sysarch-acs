@@ -641,6 +641,13 @@ val_pcie_create_device_bdf_table()
                           continue;
                       }
 
+                      if (g_pcie_bdf_table->num_entries >= PCIE_DEVICE_BDF_TABLE_CAPACITY)
+                      {
+                          val_print(ACS_PRINT_ERR, " PCIe BDF table capacity exceeded", 0);
+                          pal_mem_free(g_pcie_bdf_table);
+                          g_pcie_bdf_table = NULL;
+                          return 1;
+                      }
                       g_pcie_bdf_table->device[g_pcie_bdf_table->num_entries++].bdf = bdf;
                   }
               }

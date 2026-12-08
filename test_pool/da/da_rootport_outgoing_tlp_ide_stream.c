@@ -226,7 +226,7 @@ payload(void)
         goto cleanup_instance;
       }
 
-      if (val_device_lock(bdf))
+      if (val_device_lock(bdf, 0u))
       {
           val_print(ACS_PRINT_ERR, " Failed to lock the device: 0x%lx", bdf);
           test_fail++;
@@ -534,7 +534,7 @@ cleanup_tdisp:
               goto cleanup_unlock_rp;
           }
 
-          if (val_device_lock(dsf_bdf))
+          if (val_device_lock(dsf_bdf, 0u))
           {
               val_print(ACS_PRINT_ERR,
                         " Failed to lock the device: 0x%lx", dsf_bdf);
