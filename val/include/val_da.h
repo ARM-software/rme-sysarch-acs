@@ -45,8 +45,9 @@ uint32_t val_pcie_ide_establish_streams(uint32_t bdf, uint32_t rp_bdf,
 uint32_t val_pcie_ide_establish(uint32_t bdf, uint32_t rp_bdf, uint32_t count,
                                 uint32_t stream_id, uint32_t rid);
 
+/* Nonzero xt_enable configures XT mode before locking and entering RUN. */
 uint32_t
-val_device_lock(uint32_t bdf);
+val_device_lock(uint32_t bdf, uint32_t xt_enable);
 
 uint32_t
 val_device_unlock(uint32_t bdf);
@@ -72,7 +73,8 @@ val_ide_program_stream_id(uint32_t bdf, uint32_t str_cnt,
                           uint32_t stream_id, uint32_t default_stream);
 
 uint32_t
-val_ide_set_sel_stream(uint32_t bdf, uint32_t str_cnt, uint32_t enable);
+val_ide_set_sel_stream(uint32_t bdf, uint32_t str_cnt,
+                       uint32_t control_mask, uint32_t value);
 
 /* Set/clear one RP RMEDA_CTL2 lock bit through Root PAS; count starts at 1. */
 uint32_t
@@ -84,6 +86,11 @@ val_ide_program_address_range(uint32_t bdf, uint32_t str_cnt,
 
 uint32_t
 val_ide_get_num_sel_str(uint32_t bdf, uint32_t *num_sel_str);
+
+/* Query IDE XT support for either an endpoint or a Root Port. */
+uint32_t val_ide_get_xt_support(uint32_t bdf, uint32_t *xt_supported);
+
+
 
 uint32_t
 val_ide_establish_stream(uint32_t bdf, uint32_t count, uint32_t stream_id, uint32_t base_limit);
@@ -139,5 +146,6 @@ uint32_t da_rootport_write_full_protect_property_entry(uint32_t num_pe);
 uint32_t da_rootport_implements_rmeda_dvsec_entry(uint32_t num_pe);
 uint32_t da_rootport_write_protect_property_entry(uint32_t num_pe);
 uint32_t da_interconnect_regs_rmsd_protected_entry(uint32_t num_pe);
+uint32_t da_smmu_xt_rootport_consistency_entry(uint32_t num_pe);
 
 #endif

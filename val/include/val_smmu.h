@@ -18,6 +18,11 @@
 #ifndef __RME_ACS_SMMU_H__
 #define __RME_ACS_SMMU_H__
 
+#define SMMU_R_IDR3_XT_MASK (1u << 17)
+
+uint32_t val_smmu_read_r_idr3(uint32_t smmu_index, uint32_t *r_idr3);
+uint32_t val_smmu_system_has_xt(uint32_t *has_xt);
+
 #define SMMUv2_IDR0   0x20
 #define SMMUv2_IDR1   0x24
 #define SMMUv2_IDR2   0x28

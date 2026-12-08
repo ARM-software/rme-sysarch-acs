@@ -2123,6 +2123,60 @@ val_spdm_send_pci_tdisp_get_interface_report(
 #endif
 }
 
+/* SET_TDISP_CONFIG is added by the XT ECN; retain the pinned transport. */
+uint32_t
+val_spdm_send_pci_tdisp_set_config(val_spdm_context_t *context,
+                                   uint32_t session_id,
+                                   const pci_tdisp_interface_id_t *interface_id,
+                                   uint32_t dsm_config)
+{
+#if !defined(LIBSPDM_ENABLE_VENDOR_DEFINED_MESSAGES) || \
+    (LIBSPDM_ENABLE_VENDOR_DEFINED_MESSAGES == 0)
+  (void)context;
+  (void)session_id;
+  (void)interface_id;
+  (void)dsm_config;
+  return ACS_STATUS_SKIP;
+#else
+  const uint8_t set_config_request = 0x8cu;
+  const uint8_t set_config_response = 0x0cu;
+  struct {
+    pci_tdisp_header_t header;
+    uint32_t dsm_config;
+  } request;
+  uint8_t response[LIBTDISP_ERROR_MESSAGE_MAX_SIZE];
+  pci_tdisp_header_t *header = (pci_tdisp_header_t *)response;
+  size_t response_size = sizeof(response);
+  libspdm_return_t status;
+
+  if ((context == NULL) || (context->spdm_context == NULL) || (interface_id == NULL))
+    return ACS_STATUS_ERR;
+
+  val_memory_set(&request, sizeof(request), 0);
+  request.header.version = PCI_TDISP_MESSAGE_VERSION_10;
+  request.header.message_type = set_config_request;
+  request.header.interface_id = *interface_id;
+  request.dsm_config = dsm_config;
+  status = pci_tdisp_send_receive_data(context->spdm_context, &session_id,
+                                       &request, sizeof(request), response, &response_size);
+  if (LIBSPDM_STATUS_IS_ERROR(status))
+  {
+    val_print(ACS_PRINT_ERR, " TDISP SET_CONFIG transport failed: 0x%x", status);
+    return ACS_STATUS_ERR;
+  }
+  if ((response_size != sizeof(*header)) ||
+      (header->version != request.header.version) ||
+      (header->message_type != set_config_response) ||
+      (header->interface_id.function_id != interface_id->function_id))
+  {
+    val_print(ACS_PRINT_ERR, " TDISP SET_CONFIG invalid response, size: %u", response_size);
+    return ACS_STATUS_ERR;
+  }
+
+  return ACS_STATUS_PASS;
+#endif
+}
+
 uint32_t
 val_spdm_send_pci_tdisp_lock_interface(
                                     val_spdm_context_t *context,

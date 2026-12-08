@@ -92,6 +92,7 @@
 #define SMMU_GET_MECIDW        0x8
 #define SMMU_CONFIG_MECID      0x9
 #define SMMU_RLM_GPT_INV       0xA
+#define SMMU_GET_R_IDR3        0xB
 
 /* WatchDog register offset */
 #define WD_IIDR_OFFSET 0xFCC
@@ -199,6 +200,7 @@ typedef struct shared_data_el32 {
   uint64_t pas_filter_flag;
   uint64_t generic_flag;
   reg_info_msd reg_info;
+
   /* Optional runtime platform config (filled by NS world if available) */
   uint64_t cfg_free_mem_start;   // Base for EL3 page table allocations
   uint64_t cfg_free_mem_smmu;    // Base for EL3 memory pool

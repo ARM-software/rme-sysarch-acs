@@ -158,6 +158,7 @@ uint32_t val_exerciser_get_info(EXERCISER_INFO_TYPE type);
 uint32_t val_cxl_exerciser_get_info(CXL_EXERCISER_INFO_TYPE type);
 uint32_t val_exerciser_set_param(EXERCISER_PARAM_TYPE type, uint64_t value1,
                                  uint64_t value2, uint32_t instance);
+/* EXERCISER_TEE_ATTRIBUTES returns TEE_ATTR_CTL in value1 and DMACTL1 in value2. */
 uint32_t val_exerciser_get_param(EXERCISER_PARAM_TYPE type, uint64_t *value1,
                                  uint64_t *value2, uint32_t instance);
 uint32_t val_exerciser_set_param_by_bdf(EXERCISER_PARAM_TYPE type, uint64_t value1,

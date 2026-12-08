@@ -769,6 +769,20 @@ protected timing registers. Tests must not depend on timing left by earlier test
 
   * -
 
+      `da_smmu_xt_rootport_consistency <../test_pool/da/da_smmu_xt_rootport_consistency.c>`_
+
+    -
+
+      RMJSFF: If any SMMU supports XT, every Root Port must support XT or override incoming XT to zero.
+
+    -
+
+      1. Check whether any SMMU in the system supports XT.
+      2. If XT is supported by an SMMU, check XT support on every Root Port.
+      3. For each Root Port that does not support XT, configure Non-secure and Realm contexts, perform DMA with XT set, and verify that the Root Port clears XT.
+
+  * -
+
       `da_attribute_rmeda_ctl_registers <../test_pool/da/da_attribute_rmeda_ctl_registers.c>`_
 
     -

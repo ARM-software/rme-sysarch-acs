@@ -698,7 +698,8 @@ typedef enum {
     EXERCISER_CXL_CMD_DATA0 = 0x13,
     EXERCISER_SEC_SID = 0x15,
     EXERCISER_ATS_REQUEST_ATTRIBUTES = 0x16,
-    TRANSACTION_RECORD = 0x17
+    TRANSACTION_RECORD = 0x17,
+    EXERCISER_TEE_ATTRIBUTES = 0x18
 } EXERCISER_PARAM_TYPE;
 
 /* Release the SEC_SID override and restore the exerciser's default selection. */
@@ -708,6 +709,12 @@ typedef enum {
 #define EXERCISER_TXN_ATTR_CONFIG            (1u << 2)
 #define EXERCISER_TXN_ATTR_CACHE_MAINTENANCE (1u << 3)
 #define EXERCISER_TXN_ATTR_SNOOP             (1u << 4)
+
+#define EXERCISER_TEE_T          (1u << 0)
+#define EXERCISER_TEE_XT         (1u << 1)
+#define EXERCISER_TEE_PROGRAMMED (1u << 2)
+#define EXERCISER_TEE_ATTR_MASK  (EXERCISER_TEE_T | EXERCISER_TEE_XT | \
+                                  EXERCISER_TEE_PROGRAMMED)
 
 typedef enum {
     EXERCISER_RESET = 0x1,

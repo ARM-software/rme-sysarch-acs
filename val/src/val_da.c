@@ -59,6 +59,7 @@ typedef struct spdm_session_slot {
   uint32_t             ide_bdf;
   uint32_t             session_id;
   uint32_t             tdi_locked;
+  uint32_t             xt_configured;
   uint32_t             ide_configured;
   uint32_t             rp_bdf;
   uint32_t             ep_count;
@@ -97,6 +98,7 @@ static spdm_session_slot_t *spdm_alloc_slot(uint32_t bdf)
       g_spdm_sessions[i].ide_bdf = 0u;
       g_spdm_sessions[i].session_id = 0u;
       g_spdm_sessions[i].tdi_locked = 0u;
+      g_spdm_sessions[i].xt_configured = 0u;
       g_spdm_sessions[i].ide_configured = 0u;
       g_spdm_sessions[i].rp_key_cleanup_required = 0u;
       g_spdm_sessions[i].rp_address_configured = 0u;
@@ -115,6 +117,7 @@ static void spdm_free_slot(spdm_session_slot_t *slot)
   slot->bdf = 0u;
   slot->ide_bdf = 0u;
   slot->session_id = 0u;
+
   /* ctx is left zeroed by deinit path */
 }
 #endif
@@ -520,6 +523,7 @@ val_rme_da_execute_tests(uint32_t num_pe)
         smmu_base_arr[smmu_cnt] = val_smmu_get_info(SMMU_CTRL_BASE, smmu_cnt);
         smmu_cnt++;
       }
+
       /* Map the Pointer in EL3 as NS Access PAS so that EL3 can access this struct pointers */
       pgt_attr_el3 = LOWER_ATTRS(PGT_ENTRY_ACCESS | SHAREABLE_ATTR(OUTER_SHAREABLE) |
                                  PGT_ENTRY_AP_RW | PAS_ATTR(NONSECURE_PAS));
@@ -546,6 +550,7 @@ val_rme_da_execute_tests(uint32_t num_pe)
       reset_status != RKQLKN_TZ_DISABLE_FLAG &&
       reset_status != RKQLKN_TZ_EN_FLAG)
   {
+
       /* DA-ACS tests */
       val_print(ACS_PRINT_ALWAYS,
                 "\n\n*******************************************************\n", 0);
@@ -594,6 +599,7 @@ val_da_get_addr_asso_block_base(uint32_t *num_sel_ide_stream_supp,
 
   /* Get the number of Selective IDE Streams */
   *num_sel_ide_stream_supp = (reg_value & NUM_SEL_STR_MASK) >> NUM_SEL_STR_SHIFT;
+
   /* Get the number of TCs supported for Link IDE */
   *num_tc_supp = (reg_value & NUM_TC_SUPP_MASK) >> NUM_TC_SUPP_SHIFT;
 
@@ -824,7 +830,8 @@ val_pcie_ide_establish_streams(uint32_t bdf, uint32_t rp_bdf,
 
     stage = i ? " PCIe IDE setup: RP stream configuration" :
                 " PCIe IDE setup: EP stream configuration";
-    status = val_ide_set_sel_stream(port, count, 0);
+    status = val_ide_set_sel_stream(port, count,
+                                    SEL_IDE_STREAM_ENABLE_MASK, 0u);
     if (status != ACS_STATUS_PASS)
       goto cleanup;
 
@@ -945,12 +952,14 @@ val_pcie_ide_establish_streams(uint32_t bdf, uint32_t rp_bdf,
 
   /* Enable the selected EP and RP streams after all keys have been programmed */
   stage = " PCIe IDE setup: EP stream enable";
-  status = val_ide_set_sel_stream(ide_bdf, ep_count, 1);
+  status = val_ide_set_sel_stream(ide_bdf, ep_count,
+                                  SEL_IDE_STREAM_ENABLE_MASK, SEL_IDE_STREAM_ENABLE_MASK);
   if (status != ACS_STATUS_PASS)
     goto cleanup;
 
   stage = " PCIe IDE setup: RP stream enable";
-  status = val_ide_set_sel_stream(rp_bdf, rp_count, 1);
+  status = val_ide_set_sel_stream(rp_bdf, rp_count,
+                                  SEL_IDE_STREAM_ENABLE_MASK, SEL_IDE_STREAM_ENABLE_MASK);
   if (status != ACS_STATUS_PASS)
     goto cleanup;
 
@@ -1089,7 +1098,7 @@ val_pcie_ide_establish(uint32_t bdf, uint32_t rp_bdf, uint32_t count,
 }
 
 uint32_t
-val_device_lock(uint32_t bdf)
+val_device_lock(uint32_t bdf, uint32_t xt_enable)
 {
 #if ENABLE_SPDM
   spdm_session_slot_t                 *slot;
@@ -1144,6 +1153,16 @@ val_device_lock(uint32_t bdf)
   } else {
     val_print(ACS_PRINT_ERR, " TDISP GET_CAPS ERR 0x%x", status);
     goto fallback_close;
+  }
+
+  if ((xt_enable != 0u) && (slot->owner->xt_configured == 0u))
+  {
+    status = val_spdm_send_pci_tdisp_set_config(ctx, session_id, &interface_id,
+                                                VAL_TDISP_XT_MODE_ENABLE);
+    if (status != ACS_STATUS_PASS)
+      goto fallback_close;
+    slot->owner->xt_configured = 1u;
+    val_print(ACS_PRINT_INFO, " TDISP SET_CONFIG XT enabled for BDF: 0x%x", bdf);
   }
 
   /* flags, reporting offset and P2P mask are zero */
@@ -1225,6 +1244,8 @@ val_device_lock(uint32_t bdf)
     goto fallback_close;
   }
 
+  val_print(ACS_PRINT_INFO, " TDISP verified RUN for BDF: 0x%x", bdf);
+
   /* Keep the SPDM session open until val_device_unlock(); remember handle. */
   slot->session_id = session_id;
   return ACS_STATUS_PASS;
@@ -1234,6 +1255,8 @@ fallback_close:
   (void)val_device_unlock(bdf);
   return ACS_STATUS_ERR;
 #else
+  if (xt_enable != 0u)
+    return ACS_STATUS_SKIP;
   return pal_device_lock(bdf);
 #endif
 }
@@ -1284,6 +1307,17 @@ val_device_unlock(uint32_t bdf)
   if (val_pcie_ide_stream_shared(bdf))
     return ACS_STATUS_ERR;
 
+  /* All TDIs must be unlocked before restoring device-wide XT mode. */
+  if (slot->xt_configured != 0u)
+  {
+    status = val_spdm_send_pci_tdisp_set_config(&slot->ctx, slot->session_id,
+                                                &interface_id, 0u);
+    if (status != ACS_STATUS_PASS)
+      cleanup_failed = 1u;
+    else
+      slot->xt_configured = 0u;
+  }
+
   if (slot->ide_configured) {
     PCIE_IDE_SELECTOR selector = {0};
 
@@ -1311,9 +1345,11 @@ val_device_unlock(uint32_t bdf)
     }
 
     /* ACS also leaves both stream blocks disabled for the next test. */
-    if (val_ide_set_sel_stream(slot->ide_bdf, slot->ep_count, 0) != ACS_STATUS_PASS)
+    if (val_ide_set_sel_stream(slot->ide_bdf, slot->ep_count,
+                               SEL_IDE_STREAM_ENABLE_MASK, 0u) != ACS_STATUS_PASS)
       cleanup_failed = 1u;
-    if (val_ide_set_sel_stream(slot->rp_bdf, slot->rp_count, 0) != ACS_STATUS_PASS)
+    if (val_ide_set_sel_stream(slot->rp_bdf, slot->rp_count,
+                               SEL_IDE_STREAM_ENABLE_MASK, 0u) != ACS_STATUS_PASS)
       cleanup_failed = 1u;
   }
 
@@ -1376,7 +1412,11 @@ val_ide_set_sel_stream_lock(uint32_t rp_bdf, uint32_t count, uint32_t lock)
   return ACS_STATUS_PASS;
 }
 
-uint32_t val_ide_set_sel_stream(uint32_t bdf, uint32_t str_cnt, uint32_t enable)
+/** Update Stream Enable and/or XT Enable without changing other controls.
+ * XT updates require XT support and an already disabled stream.
+ */
+uint32_t val_ide_set_sel_stream(uint32_t bdf, uint32_t str_cnt,
+                                uint32_t control_mask, uint32_t value)
 {
   uint32_t reg_value;
   uint32_t ide_cap_base;
@@ -1386,6 +1426,11 @@ uint32_t val_ide_set_sel_stream(uint32_t bdf, uint32_t str_cnt, uint32_t enable)
   uint32_t current_base_offset;
   uint32_t num_addr_asso_block;
   uint32_t count;
+
+  if ((control_mask == 0u) ||
+      (control_mask & ~(SEL_IDE_STREAM_ENABLE_MASK | SEL_IDE_XT_ENABLE_MASK)) ||
+      (value & ~control_mask))
+      return 1;
 
   /* Check IDE Extended Capability register is present */
   if (val_pcie_find_capability(bdf, PCIE_ECAP, ECID_IDE, &ide_cap_base) != PCIE_SUCCESS)
@@ -1404,6 +1449,9 @@ uint32_t val_ide_set_sel_stream(uint32_t bdf, uint32_t str_cnt, uint32_t enable)
       val_print(ACS_PRINT_ERR, " Selective IDE str not supported for BDF: %x", bdf);
       return 1;
   }
+
+  if ((control_mask & SEL_IDE_XT_ENABLE_MASK) && !(reg_value & IDE_XT_SUPP_MASK))
+      return 1;
 
   /* Get the number of Selective IDE stream */
   num_sel_ide_stream_supp = (reg_value & NUM_SEL_STR_MASK) >> NUM_SEL_STR_SHIFT;
@@ -1429,19 +1477,27 @@ uint32_t val_ide_set_sel_stream(uint32_t bdf, uint32_t str_cnt, uint32_t enable)
           PCIE_CFG_SIZE)
           return 1;
 
-      /* Set/Unset the Selective IDE Stream enable bit */
+      /* Update the selected controls in the requested stream. */
       if (count == str_cnt)
       {
           if (val_pcie_read_cfg(bdf, current_base_offset + SEL_IDE_CAP_CNTRL_REG,
                                &reg_value) != PCIE_SUCCESS)
               return 1;
-          if (enable)
-              val_pcie_write_cfg(bdf, current_base_offset + SEL_IDE_CAP_CNTRL_REG, reg_value | 1);
-          else
-              /* Preserve Stream ID so RP KEY_STOP can resolve the key context. */
-              val_pcie_write_cfg(bdf, current_base_offset + SEL_IDE_CAP_CNTRL_REG,
-                                 reg_value & ~1u);
+          if ((control_mask & SEL_IDE_XT_ENABLE_MASK) &&
+              (reg_value & SEL_IDE_STREAM_ENABLE_MASK))
+              return 1;
 
+          /* Preserve Stream ID and all controls outside the selected mask. */
+          reg_value = (reg_value & ~control_mask) | value;
+          val_pcie_write_cfg(bdf, current_base_offset + SEL_IDE_CAP_CNTRL_REG, reg_value);
+
+          if (control_mask & SEL_IDE_XT_ENABLE_MASK)
+          {
+              if (val_pcie_read_cfg(bdf, current_base_offset + SEL_IDE_CAP_CNTRL_REG,
+                                   &reg_value) != PCIE_SUCCESS)
+                  return 1;
+              return (reg_value & control_mask) != value;
+          }
           return 0;
       }
 
@@ -1462,6 +1518,35 @@ uint32_t val_ide_set_sel_stream(uint32_t bdf, uint32_t str_cnt, uint32_t enable)
   return 1;
 }
 
+/**
+ *  @brief  Read IDE XT support for a PCIe function, including an EP or Root Port.
+ *
+ *  @param  bdf           PCIe function whose IDE capability is queried.
+ *  @param  xt_supported  Receives 1 if XT is supported, otherwise 0.
+ *
+ *  A missing IDE capability is reported as unsupported, not as a read error.
+ *  @return ACS_STATUS_PASS on a completed query, ACS_STATUS_ERR for a NULL
+ *          output pointer or a failed IDE capability-register read.
+ **/
+uint32_t
+val_ide_get_xt_support(uint32_t bdf, uint32_t *xt_supported)
+{
+  uint32_t cap_base;
+  uint32_t cap_reg;
+
+  if (xt_supported == NULL)
+    return ACS_STATUS_ERR;
+
+  *xt_supported = 0u;
+  if (val_pcie_find_capability(bdf, PCIE_ECAP, ECID_IDE, &cap_base) != PCIE_SUCCESS)
+    return ACS_STATUS_PASS;
+
+  if (val_pcie_read_cfg(bdf, cap_base + IDE_CAP_REG, &cap_reg) != PCIE_SUCCESS)
+    return ACS_STATUS_ERR;
+
+  *xt_supported = (cap_reg & IDE_XT_SUPP_MASK) >> IDE_XT_SUPP_SHIFT;
+  return ACS_STATUS_PASS;
+}
 
 /**
  * @brief Program the first address association of a disabled Selective IDE stream.
@@ -1718,6 +1803,7 @@ uint32_t val_ide_program_rid_base_limit_valid(uint32_t bdf, uint32_t str_cnt,
 
       if (count == str_cnt)
       {
+
           /* Write RID Limit value in the RID Assosiation Register 1 */
           val_pcie_write_cfg(bdf, rid_asso_reg_1, (limit << 8) & 0xFFFF00);
           /* Write RID Base and Valid together in RID Association Register 2. */
@@ -1959,7 +2045,8 @@ val_ide_establish_stream(uint32_t bdf, uint32_t count, uint32_t stream_id, uint3
   uint32_t status, reg_value;
 
   /* Stream ID programming preserves Enable; disable explicitly before reconfiguration. */
-  status = val_ide_set_sel_stream(bdf, count, 0);
+  status = val_ide_set_sel_stream(bdf, count,
+                                  SEL_IDE_STREAM_ENABLE_MASK, 0u);
   if (status)
   {
       val_print(ACS_PRINT_ERR, " Failed to disable Sel Stream for BDF: 0x%x", bdf);
@@ -1981,7 +2068,8 @@ val_ide_establish_stream(uint32_t bdf, uint32_t count, uint32_t stream_id, uint3
       return 1;
   }
 
-  status = val_ide_set_sel_stream(bdf, count, 1);
+  status = val_ide_set_sel_stream(bdf, count,
+                                  SEL_IDE_STREAM_ENABLE_MASK, SEL_IDE_STREAM_ENABLE_MASK);
   if (status)
   {
       val_print(ACS_PRINT_ERR, " Failed to enable Sel Stream for BDF: 0x%x", bdf);

@@ -295,7 +295,8 @@ payload(void)
 stream_cleanup:
           if (write_from_root(va + da_cap_base + RMEDA_CTL2, 0) ||
               val_pcie_read_cfg(bdf, da_cap_base + RMEDA_CTL2, &reg_value) != PCIE_SUCCESS ||
-              (reg_value & lock_mask) || val_ide_set_sel_stream(bdf, count, 0) ||
+              (reg_value & lock_mask) || val_ide_set_sel_stream(bdf, count,
+                                                                SEL_IDE_STREAM_ENABLE_MASK, 0u) ||
               val_pcie_read_cfg(bdf, str_base + SEL_IDE_CAP_CNTRL_REG,
                                &control) != PCIE_SUCCESS || (control & SEL_IDE_STR_EN_MASK))
           {

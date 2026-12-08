@@ -74,7 +74,7 @@
 #define BAR_MASK           0xFFFFFFF0
 #define MSI_BIR_MASK       0xFFFFFFF8
 
-/* Allows storage of 2048 valid BDFs */
+/* Allocation includes the entry count and the flexible device array. */
 #define PCIE_DEVICE_BDF_TABLE_SZ 8192
 
 typedef enum {
@@ -160,6 +160,9 @@ typedef struct {
   uint32_t num_entries;
   pcie_device_attr device[];         ///< in the format of Segment/Bus/Dev/Func
 } pcie_device_bdf_table;
+
+#define PCIE_DEVICE_BDF_TABLE_CAPACITY                                                             \
+  ((PCIE_DEVICE_BDF_TABLE_SZ - sizeof(pcie_device_bdf_table)) / sizeof(pcie_device_attr))
 
 typedef struct pcie_endpoint_cfg {
   uint32_t command;

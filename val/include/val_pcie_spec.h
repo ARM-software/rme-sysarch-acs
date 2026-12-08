@@ -428,8 +428,15 @@
 #define NUM_TC_SUPP_SHIFT 13
 #define TEE_LIM_STR_SUPP_MASK 0x1000000
 #define TEE_LIM_STR_SUPP_SHIFT 24
+#define IDE_XT_SUPP_MASK        0x2000000
+#define IDE_XT_SUPP_SHIFT       25
 #define NUM_ADDR_ASSO_REG_MASK 0xF
 #define NUM_ADDR_ASSO_REG_SHIFT 0
+
+/* Selective IDE Stream Control Register fields */
+#define SEL_IDE_STREAM_ENABLE_MASK 0x1
+#define SEL_IDE_XT_ENABLE_MASK     0x2
+#define SEL_IDE_STREAM_ID_MASK     0xFF000000
 
 /* PCIe DVSEC common register offsets */
 #define PCIE_DVSEC_HDR1_OFFSET 0x4u

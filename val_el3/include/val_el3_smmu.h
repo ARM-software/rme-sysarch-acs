@@ -420,6 +420,7 @@ typedef struct {
     uint32_t sid;
     uint32_t ssid;
     uint32_t ssid_bits;
+    uint32_t             rme_nscfg;
 } smmu_master_t;
 
 typedef struct {
@@ -429,6 +430,7 @@ typedef struct {
     uint32_t ssid_bits;
     uint32_t stage2;
     uint32_t bypass;
+    uint32_t rme_nscfg;
 } smmu_master_attributes_t;
 
 uint32_t val_el3_smmu_dpt_init(smmu_dev_t *smmu);

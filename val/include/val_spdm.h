@@ -246,6 +246,13 @@ uint32_t val_spdm_send_pci_tdisp_get_interface_report(
                                       const pci_tdisp_interface_id_t *interface_id,
                                       uint8_t *report,
                                       uint32_t *report_size);
+/* XT ECN commands absent from the pinned libspdm headers. */
+#define VAL_TDISP_XT_MODE_ENABLE  (1u << 0)
+uint32_t val_spdm_send_pci_tdisp_set_config(
+                                      val_spdm_context_t *context,
+                                      uint32_t session_id,
+                                      const pci_tdisp_interface_id_t *interface_id,
+                                      uint32_t dsm_config);
 uint32_t val_spdm_send_pci_tdisp_lock_interface(
                                       val_spdm_context_t *context,
                                       uint32_t session_id,

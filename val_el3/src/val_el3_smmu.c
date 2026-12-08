@@ -51,6 +51,7 @@ BITFIELD_DECL(uint64_t, STRTAB_STE_1_S1CSH, 7, 6)
 BITFIELD_DECL(uint64_t, STRTAB_STE_1_EATS, 29, 28)
 BITFIELD_DECL(uint64_t, STRTAB_STE_1_STRW, 31, 30)
 BITFIELD_DECL(uint64_t, STRTAB_STE_1_SHCFG, 45, 44)
+BITFIELD_DECL(uint64_t, STRTAB_STE_1_NSCFG, 47, 46)
 BITFIELD_DECL(uint64_t, STRTAB_STE_2_S2VMID, 15, 0)
 BITFIELD_DECL(uint64_t, STRTAB_STE_2_VTCR, 50, 32)
 BITFIELD_DECL(uint64_t, STRTAB_STE_2_VTCR_S2T0SZ, 5, 0)
@@ -307,6 +308,7 @@ static int smmu_cmdq_poll_until_consumed(smmu_dev_t *smmu)
         cons = val_el3_mmio_read((uint64_t)cmdq->cons_reg);
         if (smmu_cmdq_check_error(smmu, "poll"))
             return -1;
+
         /*
          * CMDQ_CONS.ERR is only meaningful while R_GERROR.CMDQ_ERR is active.
          * Queue logic only uses the consumer index and wrap bit.
@@ -331,6 +333,7 @@ static int smmu_cmdq_poll_until_consumed(smmu_dev_t *smmu)
 
 static int smmu_tlbi_cached_ste(smmu_dev_t *smmu)
 {
+
     /* Invalidate any cached configuration */
     if (smmu_cmdq_issue_cmd(smmu, CMDQ_OP_CFGI_STE))
         return -1;
@@ -342,6 +345,7 @@ static int smmu_tlbi_cached_ste(smmu_dev_t *smmu)
 
 static int smmu_tlbi_prefetch_cfg(smmu_dev_t *smmu)
 {
+
     /* Invalidate any cached configuration */
     if (smmu_cmdq_issue_cmd(smmu, CMDQ_OP_CFGI_STE))
         return -1;
@@ -361,6 +365,7 @@ int smmu_dpti_all(smmu_dev_t *smmu)
 
 static int smmu_tlbi_cfgi(smmu_dev_t *smmu)
 {
+
     /* Invalidate any cached configuration */
     if (smmu_cmdq_issue_cmd(smmu, CMDQ_OP_CFGI_ALL))
         return -1;
@@ -482,7 +487,8 @@ static void smmu_strtab_write_ste(smmu_master_t *master, uint64_t *ste, smmu_dev
 
     if (stage2_cfg) {
         ste[1] |= BITFIELD_SET(STRTAB_STE_1_STRW, 0x2) | BITFIELD_SET(STRTAB_STE_1_EATS, 0x3) |
-                  BITFIELD_SET(STRTAB_STE_1_SHCFG, STRTAB_STE_1_SHCFG_INCOMING);
+                  BITFIELD_SET(STRTAB_STE_1_SHCFG, STRTAB_STE_1_SHCFG_INCOMING) |
+                  BITFIELD_SET(STRTAB_STE_1_NSCFG, master->rme_nscfg);
         ste[2] = (BITFIELD_SET(STRTAB_STE_2_S2VMID, stage2_cfg->vmid) |
               BITFIELD_SET(STRTAB_STE_2_VTCR, stage2_cfg->vtcr) |
               STRTAB_STE_2_S2PTW | STRTAB_STE_2_S2AA64 |
@@ -569,6 +575,7 @@ static uint32_t smmu_cmd_queue_init(smmu_dev_t *smmu)
     uint64_t cmdq_size;
 
 #if defined(TARGET_SIMULATION) && defined(TARGET_BM_BOOT)
+
     /*
      * EL3 ACS also only issues a small number of synchronous CMDQ commands at
      * a time, so there is no value in provisioning the full model-advertised
@@ -976,6 +983,7 @@ static uint32_t smmu_probe(smmu_dev_t *smmu)
     smmu->ssid_bits = BITFIELD_GET(IDR1_SSIDSIZE, idr1);
 
 #if defined(TARGET_SIMULATION) && defined(TARGET_BM_BOOT)
+
     /*
      * Limit simulation allocations to the platform's configured span.
      * The span above is already bounded by the hardware IDR1.SIDSIZE.
@@ -1269,6 +1277,7 @@ uint32_t val_el3_smmu_rlm_map(smmu_master_attributes_t master_attr, pgt_descript
         master->sid = master_attr.streamid;
         master->ssid_bits = master_attr.ssid_bits;
     }
+    master->rme_nscfg = master_attr.rme_nscfg;
 
     /* Support for stage 1 and stage 2 translations in one stream table entry(STE)
      * This implementation only supports either stage 1 or stage 2 in one STE
@@ -1355,6 +1364,7 @@ uint32_t val_el3_smmu_rlm_map(smmu_master_attributes_t master_attr, pgt_descript
     ste = smmu_strtab_get_ste_for_sid(smmu, master->sid);
     smmu_strtab_write_ste(master, ste, smmu);
     dump_strtab(ste);
+
     /* Disable the GPC before the Invalidation to avoid GPF
      * Note: Remove once making all the allocated memory GPI_ANY
      */
@@ -1998,6 +2008,7 @@ uint32_t val_el3_smmu_set_rlm_ste_mecid(smmu_master_attributes_t master_attr, ui
   smmu_tlbi_prefetch_cfg(smmu);
 
   dump_strtab(ste);
+
   /* Disable the GPC before the Invalidation to avoid GPF
    * Note: Remove once making all the allocated memory GPI_ANY
    */
@@ -2094,6 +2105,13 @@ void val_el3_smmu_root_config_service(uint64_t arg0, uint64_t arg1, uint64_t arg
          INFO("SMMU ROOT IDRO: 0x%lx", data);
          shared_data->shared_data_access[0].data = data;
          break;
+       case SMMU_GET_R_IDR3:
+           data = val_el3_mmio_read(smmu_base + SMMU_ROOT_IDR0);
+           data = VAL_EXTRACT_BITS(
+               data, SMMU_ROOT_IDR0_BA_REALM_SHIFT, SMMU_ROOT_IDR0_BA_REALM_SHIFT + 9);
+           data = val_el3_mmio_read(smmu_base + SMMU_REALM_PAGE0_OFFSET(data) + SMMU_R_IDR3);
+           shared_data->shared_data_access[0].data = data;
+           break;
        case SMMU_RLM_PGT_INIT:
          INFO("SMMU Realm Initialisation\n");
          val_el3_smmu_init(arg1, (uint64_t *)arg2);

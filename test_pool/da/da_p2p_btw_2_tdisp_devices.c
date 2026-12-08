@@ -394,7 +394,7 @@ payload(void)
           goto test_clean;
       }
 
-      if (val_device_lock(req_e_bdf))
+      if (val_device_lock(req_e_bdf, 0u))
       {
           val_print(ACS_PRINT_ERR, " Failed to lock the device: 0x%lx", req_e_bdf);
           test_fails++;
