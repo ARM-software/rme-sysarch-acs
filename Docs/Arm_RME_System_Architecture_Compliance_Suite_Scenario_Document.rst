@@ -853,16 +853,13 @@ protected timing registers. Tests must not depend on timing left by earlier test
 
     -
 
-      RDVKPF: An outgoing request that has to be sent with IDE-Tbit==1 but that cannot be associated with a Selective IDE Stream that is Locked and in the IDE Secure state, is rejected with error by the RP
+      RDVKPF: The RP rejects outgoing requests requiring T or XT when no Locked, Secure Selective IDE stream can carry them.
 
     -
 
-      Outgoing request with IDE-Tbit must be rejected by RootPort.
-
-      1. For each function, If it is a RP, get the Endpoint BAR Base below it if it is available.
-      2. Otherwise use the RP's BAR address.
-      3. Map the BAR to Root PAS and read the data at BAR address from Root world.
-      4. The request should be rejected by the RootPort.
+      1. Enable TDISP and verify that a Root PAS read of a downstream endpoint BAR is rejected.
+      2. If the RP supports XT, associate the BAR with a Secure, unlocked XT-enabled stream and repeat the rejection check.
+      3. Release any configured stream and restore TDISP.
 
   * -
 
