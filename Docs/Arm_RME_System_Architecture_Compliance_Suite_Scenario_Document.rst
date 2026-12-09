@@ -957,9 +957,10 @@ protected timing registers. Tests must not depend on timing left by earlier test
 
     -
 
-      1. Disable TDISP and prepare the IDE stream and TDI.
-      2. Check incoming DMA rejection. Successful DMA is inconclusive and causes SKIP because forwarding with T/XT cleared is also permitted.
-      3. Read the downstream BAR through Root PAS and check for rejection.
+      1. Disable TDISP and lock the Secure IDE stream.
+      2. Issue a DMA read and write with T set. Check for Realm faults and compare the buffers.
+      3. Verify that the RP rejects a Root PAS read of the downstream BAR.
+      4. If the RP supports XT, repeat steps 2 and 3 with XT enabled and both DMA requests marked T=0, XT=1.
 
   * -
 
