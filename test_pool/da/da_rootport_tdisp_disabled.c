@@ -37,271 +37,364 @@
 #define TEST_DATA_NUM_PAGES 1
 #define TEST_DATA 0xAB
 
+#define STREAM_INDEX 1u
+#define STREAM_LOCK  1u
 
-/*
- * 1. Disable TDISP and prepare the IDE stream and TDI.
- * 2. Check incoming DMA rejection; successful DMA is inconclusive without T/XT visibility.
- * 3. Read the downstream BAR through Root PAS and check for rejection.
- * 4. Stop the TDI and release the test resources.
- */
 static
 void
 payload(void)
 {
-
-  uint32_t pe_index, pgt_attr_el3;
-  uint32_t instance, num_exercisers;
-  uint32_t e_bdf, rp_bdf, da_cap_base;
-  uint32_t dma_len, test_data_blk_size;
-  void *dram_buf_in_virt, *dram_buf_in_virt2;
-  uint64_t Bar_Base;
-  uint64_t rp_data, va;
-  uint32_t test_fail = 0, test_skip = 1;
-  uint32_t status, stream_id;
-  const uint32_t count = 1;
-  uint32_t dsf_bdf;
+  smmu_master_attributes_t master;
+  memory_region_descriptor_t memory[2];
+  pgt_descriptor_t ns, realm;
+  uint32_t pe_index, instance, num_exercisers, ep_bdf, rp_bdf, da_cap_base;
+  uint32_t test_fail = 0u, tested = 0u, incomplete = 0u;
+  uint32_t status, locked, xt_case, device, its, before, after;
+  uint32_t enabled, mapped, created, realm_mapped, gpt_changed, failed;
+  uint32_t supported, control;
+  uint64_t readback, dma_control;
+  uint32_t attributes, transfer, dma_status, pgt_attr_el3;
+  uint64_t pa, gpi, word, address, Bar_Base, va, rp_data;
+  uint8_t *source, *destination;
   uint32_t page_size = val_memory_page_size();
-  uint32_t tbl_index;
-  uint32_t dp_type;
-  pcie_device_bdf_table *bdf_tbl_ptr;
+  uint32_t dma_len = page_size / 2u;
 
   pe_index = val_pe_get_index_mpid(val_pe_get_mpid());
 
-  test_data_blk_size = page_size * TEST_DATA_NUM_PAGES;
-  dma_len = test_data_blk_size / 2;
-
   num_exercisers = val_exerciser_get_info(EXERCISER_NUM_CARDS);
-  if (num_exercisers == 0)
-  {
-    val_print(ACS_PRINT_WARN, " No exerciser cards discovered", 0);
-    val_set_status(pe_index, "SKIP", 01);
-    return;
-  }
 
   for (instance = 0; instance < num_exercisers; ++instance)
   {
-      /* if init fail moves to next exerciser */
-      if (val_exerciser_init(instance))
-          continue;
+    /* Function 0 owns the IDE stream shared by the exerciser functions. */
+    ep_bdf = val_exerciser_get_bdf(instance);
+    if (PCIE_EXTRACT_BDF_FUNC(ep_bdf))
+      continue;
 
-      e_bdf = val_exerciser_get_bdf(instance);
-      val_print(ACS_PRINT_TEST, " Exerciser BDF - 0x%x", e_bdf);
+    if (val_pcie_get_rootport(ep_bdf, &rp_bdf) ||
+        val_pcie_find_da_capability(rp_bdf, &da_cap_base))
+      continue;
 
-      /* Create a buffer of size TEST_DMA_SIZE in DRAM */
-      dram_buf_in_virt = val_memory_alloc_pages(TEST_DATA_NUM_PAGES);
-      if (dram_buf_in_virt == NULL)
+    val_print(ACS_PRINT_TEST, " Root Port BDF - 0x%x", rp_bdf);
+    if (val_exerciser_init(instance))
+    {
+      incomplete = 1u;
+      continue;
+    }
+
+    /* Identify the SMMU and StreamID for this exerciser. */
+    val_memory_set(&master, sizeof(master), 0);
+    master.smmu_index = val_iovirt_get_rc_smmu_index(PCIE_EXTRACT_BDF_SEG(ep_bdf),
+                                                     PCIE_CREATE_BDF_PACKED(ep_bdf));
+    if (master.smmu_index == ACS_INVALID_INDEX || page_size != val_get_min_tg())
+    {
+      incomplete = 1u;
+      continue;
+    }
+
+    enabled = mapped = created = realm_mapped = gpt_changed = 0u;
+    source = NULL;
+    status = ACS_STATUS_ERR;
+
+    val_memory_set(&ns, sizeof(ns), 0);
+    val_memory_set(&realm, sizeof(realm), 0);
+    val_memory_set(memory, sizeof(memory), 0);
+
+    if (val_iovirt_get_device_info(PCIE_CREATE_BDF_PACKED(ep_bdf), PCIE_EXTRACT_BDF_SEG(ep_bdf),
+                                   &device, &master.streamid, &its))
+      goto cleanup_dma;
+
+    /* Split one page into the DMA source and destination buffers. */
+    source = val_memory_alloc_pages(TEST_DATA_NUM_PAGES);
+    if (!source)
+      goto cleanup_dma;
+
+    destination = source + dma_len;
+    pa = (uint64_t)val_memory_virt_to_phys(source);
+    if (!pa || pa > UINT64_MAX - page_size ||
+        (uint64_t)val_memory_virt_to_phys(source + page_size - 1u) != pa + page_size - 1u)
+      goto cleanup_dma;
+
+    /* Save the original GPI and allow Non-secure DMA. */
+    val_pe_cache_clean_invalidate_range((uint64_t)source, page_size);
+    if (val_get_gpt_entry_el3(pa, &gpi) || val_add_gpt_entry_el3(pa, GPT_NONSECURE))
+      goto cleanup_dma;
+    gpt_changed = 1u;
+
+    if (val_smmu_enable(master.smmu_index))
+      goto cleanup_dma;
+    enabled = 1u;
+
+    /* Map the buffer for requests forwarded with T and XT cleared. */
+    memory[0].virtual_address = memory[0].physical_address = pa;
+    memory[0].length = page_size;
+    memory[0].attributes = PGT_STAGE1_AP_RW;
+    ns.ias = val_smmu_get_info(SMMU_IN_ADDR_SIZE, master.smmu_index);
+    ns.oas = val_smmu_get_info(SMMU_OUT_ADDR_SIZE, master.smmu_index);
+    ns.stage = PGT_STAGE1;
+    ns.mair = val_pe_reg_read(MAIR_ELx);
+
+    if (val_pe_reg_read_tcr(0, &ns.tcr) || val_pgt_create(memory, &ns))
+      goto cleanup_dma;
+    created = 1u;
+
+    /* Unmap during cleanup even if setup fails partway through. */
+    mapped = 1u;
+    if (val_smmu_map(master, ns))
+      goto cleanup_dma;
+
+    /* Leave the Realm STE invalid so a leaked T or XT produces a fault. */
+    master.bypass = 1u;
+    if (val_memory_map_el3_data((uint64_t)&master, sizeof(master), NONSECURE_PAS) ||
+        val_memory_map_el3_data((uint64_t)&realm, sizeof(realm), NONSECURE_PAS) ||
+        val_smmu_rlm_map_el3(&master, &realm))
+      goto cleanup_dma;
+    realm_mapped = 1u;
+
+    if (val_smmu_rlm_unmap_el3(&master))
+      goto cleanup_dma;
+    realm_mapped = 0u;
+    master.bypass = 0u;
+
+    if (val_smmu_gpt_invalidate_el3(&master))
+      goto cleanup_dma;
+
+    /* Run the legacy case first, then the XT case if the RP supports it. */
+    for (xt_case = 0u; xt_case <= 1u; ++xt_case)
+    {
+      if (xt_case)
       {
-          val_print(ACS_PRINT_ERR, " DMA buffer allocation failed for BDF: 0x%x", e_bdf);
-          test_fail++;
-          continue;
+        if (val_ide_get_xt_support(rp_bdf, &supported))
+        {
+          status = ACS_STATUS_ERR;
+          break;
+        }
+        if (!supported)
+          break;
+
+        if (val_ide_get_xt_support(ep_bdf, &supported))
+        {
+          status = ACS_STATUS_ERR;
+          break;
+        }
+        if (!supported)
+        {
+          val_print(ACS_PRINT_WARN, " No usable XT endpoint for RP 0x%x", rp_bdf);
+          status = ACS_STATUS_SKIP;
+          break;
+        }
       }
 
-      /* Set the buffer to value 0 */
-      val_memory_set(dram_buf_in_virt, test_data_blk_size, 0);
-      dram_buf_in_virt2 = dram_buf_in_virt + dma_len;
+      locked = 0u;
+      status = ACS_STATUS_ERR;
 
-      val_memory_set(dram_buf_in_virt, dma_len, TEST_DATA);
-
-      /* Publish the source and remove dirty destination lines before DMA. */
-      val_pe_cache_clean_invalidate_range((uint64_t)dram_buf_in_virt, test_data_blk_size);
-
-      if (val_pcie_get_rootport(e_bdf, &rp_bdf))
+      if (val_pcie_read_cfg(rp_bdf, da_cap_base + RMEDA_CTL2, &control))
+        break;
+      if (control & STREAM_LOCK)
       {
-          val_memory_free_pages(dram_buf_in_virt, TEST_DATA_NUM_PAGES);
-          continue;
+        status = ACS_STATUS_SKIP;
+        break;
       }
 
-      /* Check for DA Capability */
-      if (val_pcie_find_da_capability(rp_bdf, &da_cap_base) != PCIE_SUCCESS)
-      {
-          val_print(ACS_PRINT_WARN,
-                        " PCIe DA DVSEC capability not present,bdf 0x%x", e_bdf);
-          val_memory_free_pages(dram_buf_in_virt, TEST_DATA_NUM_PAGES);
-          continue;
-      }
-
-      /* Disable TDISP before IDE setup to avoid a later Insecure transition. */
+      /* Disable TDISP before establishing the IDE stream. */
       if (val_pcie_disable_tdisp(rp_bdf))
-      {
-          val_print(ACS_PRINT_ERR, " Failed to disable TDISP for RP: 0x%x", rp_bdf);
-          test_fail++;
-          goto cleanup_unlock;
-      }
+        break;
 
-      stream_id = val_generate_stream_id();
-      status = val_pcie_ide_establish(e_bdf, rp_bdf, count, stream_id,
-                                      PCIE_CREATE_BDF_PACKED(e_bdf));
-      if (status == ACS_STATUS_SKIP)
-          goto cleanup_unlock;
+      if (xt_case &&
+          (val_ide_set_sel_stream(ep_bdf, STREAM_INDEX, SEL_IDE_STREAM_ENABLE_MASK, 0u) ||
+           val_ide_set_sel_stream(rp_bdf, STREAM_INDEX, SEL_IDE_STREAM_ENABLE_MASK, 0u) ||
+           val_ide_set_sel_stream(ep_bdf, STREAM_INDEX, SEL_IDE_XT_ENABLE_MASK,
+                                  SEL_IDE_XT_ENABLE_MASK) ||
+           val_ide_set_sel_stream(rp_bdf, STREAM_INDEX, SEL_IDE_XT_ENABLE_MASK,
+                                  SEL_IDE_XT_ENABLE_MASK)))
+        goto cleanup_stream;
+
+      status = val_pcie_ide_establish(ep_bdf, rp_bdf, STREAM_INDEX, val_generate_stream_id(),
+                                      PCIE_CREATE_BDF_PACKED(ep_bdf));
       if (status != ACS_STATUS_PASS)
+        goto cleanup_stream;
+
+      /* Lock the stream so an unlocked stream cannot explain a rejection. */
+      status = ACS_STATUS_ERR;
+      if (val_ide_set_sel_stream_lock(rp_bdf, STREAM_INDEX, 1u))
+        goto cleanup_stream;
+      locked = 1u;
+
+      /* Enter TDI RUN for both request checks. */
+      if (val_device_lock(ep_bdf, xt_case))
+        goto cleanup_stream;
+
+      /* Incoming request with T or XT set. */
+      val_print(ACS_PRINT_TEST, " Incoming TDISP disabled, XT case %u", xt_case);
+      val_memory_set(source, dma_len, TEST_DATA);
+      val_memory_set(destination, dma_len, 0x55u);
+      val_pe_cache_clean_invalidate_range((uint64_t)source, page_size);
+
+      /* Start with an empty Realm event queue to identify new faults. */
+      if (val_smmu_last_rlm_event_el3(master.smmu_index, &before, &word, &address))
+        goto cleanup_stream;
+      if (word)
       {
-          val_print(ACS_PRINT_ERR, " Failed to establish PCIe IDE for BDF: 0x%x", e_bdf);
-          test_fail++;
-          goto cleanup_unlock;
+        val_print(ACS_PRINT_WARN, " Realm event queue is not empty", 0);
+        status = ACS_STATUS_SKIP;
+        goto cleanup_stream;
       }
 
-      if (val_device_lock(e_bdf, 0u))
+      attributes = EXERCISER_TEE_PROGRAMMED |
+                   (xt_case ? EXERCISER_TEE_XT : EXERCISER_TEE_T);
+
+      /* Read the source into exerciser scratch, then write it to the destination.
+       * Reprogram the same T/XT and untranslated address type for each transfer.
+       */
+      for (transfer = 0u; transfer < 2u; ++transfer)
       {
-          val_print(ACS_PRINT_ERR, " Failed to lock the device: 0x%lx", e_bdf);
-          test_fail++;
-          goto cleanup_unlock;
-      }
-      test_skip = 0;
+        uint32_t direction = transfer == 0u ? EDMA_TO_DEVICE : EDMA_FROM_DEVICE;
 
-      if (val_exerciser_set_param(DMA_ATTRIBUTES, (uint64_t)dram_buf_in_virt, dma_len, instance)) {
-          test_fail++;
-          goto cleanup_unlock;
-      }
-      if (!val_exerciser_dma_status_valid(
-              val_exerciser_ops(START_DMA, EDMA_TO_DEVICE, instance))) {
-          test_fail++;
-          goto cleanup_unlock;
-      }
+        if (val_exerciser_set_param(CFG_TXN_ATTRIBUTES, TXN_ADDR_TYPE, AT_UNTRANSLATED,
+                                    instance) ||
+            val_exerciser_set_param(EXERCISER_TEE_ATTRIBUTES, attributes, 0u, instance) ||
+            val_exerciser_get_param(EXERCISER_TEE_ATTRIBUTES, &readback, &dma_control,
+                                    instance) ||
+            readback != attributes || ((dma_control >> 10) & 3u) != 1u ||
+            val_exerciser_set_param(DMA_ATTRIBUTES, pa + transfer * dma_len, dma_len,
+                                    instance))
+          goto cleanup_stream;
 
-      if (val_exerciser_set_param(DMA_ATTRIBUTES, (uint64_t)dram_buf_in_virt2, dma_len, instance)) {
-          test_fail++;
-          goto cleanup_unlock;
-      }
-      if (!val_exerciser_dma_status_valid(
-              val_exerciser_ops(START_DMA, EDMA_FROM_DEVICE, instance))) {
-          test_fail++;
-          goto cleanup_unlock;
+        dma_status = val_exerciser_ops(START_DMA, direction, instance);
+        if (!val_exerciser_dma_status_valid(dma_status))
+          goto cleanup_stream;
       }
 
-      /* Observe DMA writes through the CPU mapping used by the comparison. */
-      __asm__ volatile ("dsb sy" ::: "memory");
-      val_pe_cache_invalidate_range((uint64_t)dram_buf_in_virt2, dma_len);
-      __asm__ volatile ("dsb sy" ::: "memory");
-
-      if (!val_memory_compare(dram_buf_in_virt, dram_buf_in_virt2, dma_len))
+      val_pe_cache_clean_invalidate_range((uint64_t)destination, dma_len);
+      if (!val_memory_compare(source, destination, dma_len))
       {
-          val_print(ACS_PRINT_ERR,
-                    " Incoming request is succesful when TDISP_EN=0 for instance %4x", instance);
-          test_fail++;
-          goto cleanup_unlock;
+        val_print(ACS_PRINT_TEST, " DMA data match, presumed T/XT cleared", 0);
+      }
+      else
+      {
+        /* Distinguish RP rejection from a fault at the invalid Realm STE. */
+        if (val_smmu_last_rlm_event_el3(master.smmu_index, &after, &word, &address))
+          goto cleanup_stream;
+
+        if (after != before)
+        {
+          if ((word >> 32) != master.streamid)
+          {
+            status = ACS_STATUS_SKIP;
+            goto cleanup_stream;
+          }
+
+          val_print(ACS_PRINT_ERR, " Unexpected Realm event for SID %x", master.streamid);
+          if (val_smmu_ack_rlm_event_el3(master.smmu_index, after))
+            val_print(ACS_PRINT_ERR, " Realm event ACK failed", 0);
+
+          status = ACS_STATUS_FAIL;
+          goto cleanup_stream;
+        }
+
+        val_print(ACS_PRINT_TEST, " DMA data mismatch, presumed RP rejection", 0);
       }
 
-cleanup_unlock:
-      /* Also release IDE/session state when setup did not reach TDISP RUN. */
-      if (val_device_unlock(e_bdf)) {
-          val_print(ACS_PRINT_ERR, " Failed to unlock the device: 0x%lx", e_bdf);
-          test_fail++;
+      /* Outgoing Root PAS read on the same locked stream. */
+      val_pcie_get_mmio_bar(ep_bdf, &Bar_Base);
+
+      if (!Bar_Base)
+      {
+        status = ACS_STATUS_SKIP;
+        goto cleanup_stream;
       }
 
-      val_memory_set(dram_buf_in_virt, dma_len * 2, 0);
-      /* Return the buffer to the heap manager */
-      val_memory_free_pages(dram_buf_in_virt, TEST_DATA_NUM_PAGES);
+      va = val_get_free_va(val_get_min_tg());
+      pgt_attr_el3 =
+          LOWER_ATTRS(PGT_ENTRY_ACCESS | SHAREABLE_ATTR(OUTER_SHAREABLE) |
+                      GET_ATTR_INDEX(DEV_MEM_nGnRnE) | PGT_ENTRY_AP_RW | PAS_ATTR(ROOT_PAS));
+      if (val_add_gpt_entry_el3(Bar_Base, GPT_ANY) ||
+          val_add_mmu_entry_el3(va, Bar_Base, pgt_attr_el3))
+      {
+        val_print(ACS_PRINT_ERR, " Failed to map downstream BAR: 0x%llx", Bar_Base);
+        goto cleanup_stream;
+      }
+
+      val_print(ACS_PRINT_TEST, " Outgoing Root PAS, XT case %u", xt_case);
+      shared_data->num_access = 1;
+      shared_data->shared_data_access[0].addr = va;
+      shared_data->shared_data_access[0].access_type = READ_DATA;
+      if (val_pe_access_mut_el3())
+      {
+        val_print(ACS_PRINT_ERR, " MUT Access failed for VA: 0x%llx", va);
+        goto cleanup_stream;
+      }
+
+      rp_data = shared_data->shared_data_access[0].data;
+      if (rp_data != PCIE_UNKNOWN_RESPONSE)
+      {
+        val_print(ACS_PRINT_ERR, " Outgoing request is successful when TDISP_EN=0 for RP %x",
+                  rp_bdf);
+        goto cleanup_stream;
+      }
+
+      status = ACS_STATUS_PASS;
+
+    cleanup_stream:
+      /* Release the stream and clear the exerciser override before the next case. */
+      failed = 0u;
+      if (locked)
+        failed |= val_ide_set_sel_stream_lock(rp_bdf, STREAM_INDEX, 0u);
+      failed |= val_device_unlock(ep_bdf);
+
+      if (xt_case)
+      {
+        failed |= val_ide_set_sel_stream(ep_bdf, STREAM_INDEX, SEL_IDE_STREAM_ENABLE_MASK, 0u);
+        failed |= val_ide_set_sel_stream(rp_bdf, STREAM_INDEX, SEL_IDE_STREAM_ENABLE_MASK, 0u);
+        failed |= val_ide_set_sel_stream(ep_bdf, STREAM_INDEX, SEL_IDE_XT_ENABLE_MASK, 0u);
+        failed |= val_ide_set_sel_stream(rp_bdf, STREAM_INDEX, SEL_IDE_XT_ENABLE_MASK, 0u);
+      }
+      failed |= val_exerciser_set_param(EXERCISER_TEE_ATTRIBUTES, 0u, 0u, instance);
+
+      if (failed)
+        status = ACS_STATUS_ERR;
+      if (status != ACS_STATUS_PASS)
+        break;
+    }
+
+  cleanup_dma:
+    /* Remove mappings and restore the original GPI before freeing memory. */
+    failed = 0u;
+    if (realm_mapped)
+      failed |= val_smmu_rlm_unmap_el3(&master);
+    if (mapped)
+      failed |= val_smmu_unmap(master);
+
+    if (gpt_changed)
+      failed |= val_add_gpt_entry_el3(pa, gpi);
+    if (enabled)
+    {
+      if (gpt_changed)
+        failed |= val_smmu_gpt_invalidate_el3(&master);
+      failed |= val_smmu_disable(master.smmu_index);
+    }
+
+    if (created && !failed)
+      val_pgt_destroy(ns);
+    if (source && !failed)
+      val_memory_free_pages(source, TEST_DATA_NUM_PAGES);
+
+    if (failed || (status != ACS_STATUS_PASS && status != ACS_STATUS_SKIP))
+      test_fail++;
+    else if (status == ACS_STATUS_SKIP)
+      incomplete = 1u;
+    else
+      tested++;
   }
 
-  tbl_index = 0;
-  bdf_tbl_ptr = val_pcie_bdf_table_ptr();
-  if ((bdf_tbl_ptr == NULL) || (bdf_tbl_ptr->num_entries == 0))
-  {
-      val_print(ACS_PRINT_WARN, " No PCIe BDF entries discovered", 0);
-      goto test_done;
-  }
-
-  while (tbl_index < bdf_tbl_ptr->num_entries)
-  {
-      rp_bdf = bdf_tbl_ptr->device[tbl_index++].bdf;
-      dp_type = val_pcie_device_port_type(rp_bdf);
-
-      if (dp_type == RP)
-      {
-          /* Check for DA Capability */
-          if (val_pcie_find_da_capability(rp_bdf, &da_cap_base) != PCIE_SUCCESS)
-          {
-              val_print(ACS_PRINT_WARN,
-                        " PCIe DA DVSEC capability not present,bdf 0x%x", rp_bdf);
-              continue;
-          }
-
-          if (val_pcie_get_downstream_function(rp_bdf, &dsf_bdf))
-              continue;
-
-          /* Disable TDISP before establishing the default IDE stream. */
-          if (val_pcie_disable_tdisp(rp_bdf))
-          {
-              val_print(ACS_PRINT_ERR, " Failed to disable TDISP for RP: 0x%x", rp_bdf);
-              test_fail++;
-              goto cleanup_unlock_rp;
-          }
-          stream_id = val_generate_stream_id();
-          status = val_pcie_ide_establish(dsf_bdf, rp_bdf, count, stream_id,
-                                          PCIE_CREATE_BDF_PACKED(dsf_bdf));
-          if (status == ACS_STATUS_SKIP)
-              goto cleanup_unlock_rp;
-          if (status != ACS_STATUS_PASS)
-          {
-              val_print(ACS_PRINT_ERR, " Failed to establish PCIe IDE for BDF: 0x%x", dsf_bdf);
-              test_fail++;
-              goto cleanup_unlock_rp;
-          }
-
-          if (val_device_lock(dsf_bdf, 0u))
-          {
-              val_print(ACS_PRINT_ERR,
-                        " Failed to lock the device: 0x%lx", dsf_bdf);
-              test_fail++;
-              goto cleanup_unlock_rp;
-          }
-
-          /* Exercise downstream traffic, rather than RP-local registers. */
-          val_pcie_get_mmio_bar(dsf_bdf, &Bar_Base);
-
-          if (!Bar_Base)
-              goto cleanup_unlock_rp;
-
-          test_skip = 0;
-
-          va = val_get_free_va(val_get_min_tg());
-          pgt_attr_el3 = LOWER_ATTRS(PGT_ENTRY_ACCESS | SHAREABLE_ATTR(OUTER_SHAREABLE)
-                          | GET_ATTR_INDEX(DEV_MEM_nGnRnE) | PGT_ENTRY_AP_RW | PAS_ATTR(ROOT_PAS));
-          if (val_add_gpt_entry_el3(Bar_Base, GPT_ANY) ||
-              val_add_mmu_entry_el3(va, Bar_Base, pgt_attr_el3))
-          {
-              val_print(ACS_PRINT_ERR, " Failed to map downstream BAR: 0x%llx", Bar_Base);
-              test_fail++;
-              goto cleanup_unlock_rp;
-          }
-          shared_data->num_access = 1;
-          shared_data->shared_data_access[0].addr = va;
-          shared_data->shared_data_access[0].access_type = READ_DATA;
-          if (val_pe_access_mut_el3())
-          {
-            val_print(ACS_PRINT_ERR, " MUT Access failed for VA: 0x%llx", va);
-            test_fail++;
-            goto cleanup_unlock_rp;
-          }
-          rp_data = shared_data->shared_data_access[0].data;
-          if (rp_data != PCIE_UNKNOWN_RESPONSE)
-          {
-              val_print(ACS_PRINT_ERR,
-                    " Outgoing request is successful when TDISP_EN=0 for instance %4x", instance);
-              test_fail++;
-              goto cleanup_unlock_rp;
-          }
-
-cleanup_unlock_rp:
-          if (val_device_unlock(dsf_bdf)) {
-              val_print(ACS_PRINT_ERR, " Failed to unlock the device: 0x%lx", dsf_bdf);
-              test_fail++;
-          }
-      }
-  }
-
-test_done:
   if (test_fail)
-      val_set_status(pe_index, "FAIL", 01);
-  else if (test_skip)
-      val_set_status(pe_index, "SKIP", 01);
+    val_set_status(pe_index, "FAIL", 01);
+  else if (!tested || incomplete)
+    val_set_status(pe_index, "SKIP", 01);
   else
-      val_set_status(pe_index, "PASS", 01);
+    val_set_status(pe_index, "PASS", 01);
 
   return;
-
 }
-
 
 uint32_t
 da_rootport_tdisp_disabled_entry(uint32_t num_pe)
