@@ -36,6 +36,7 @@
 
 #define TEST_DATA_NUM_PAGES 1
 #define TEST_DATA 0xAB
+#define REALM_STAGE2_NS (1ull << 55)
 
 
 /*
@@ -48,25 +49,24 @@ static
 void
 payload(void)
 {
-  uint32_t ide_unsupported = 0;
+  uint32_t incomplete = 0;
 
   uint32_t pe_index;
   uint32_t instance, num_exercisers;
   uint32_t bdf, rp_bdf, da_cap_base;
   uint32_t dma_len, test_data_blk_size;
   uint32_t status;
-  uint32_t count;
+  uint32_t xt_case, rp_xt_supported, ep_xt_supported, idr3, tee_control, buffer_pas;
+  uint64_t tee_readback, dma_control;
+  const uint32_t count = 1u;
   void *dram_buf_in_virt, *dram_buf_in_virt2;
   uint64_t dram_buf_in_phys;
-  uint64_t va1;
   uint32_t test_fail = 0, test_skip = 1;
-  uint32_t sel_str_lock_bit;
+  uint32_t control, lock_attempted, xt_configured, cleanup_failed;
   uint32_t stream_id;
   uint32_t pgt_attr_el3;
-  uint64_t cfg_addr;
-  uint32_t str_index;
   uint32_t device_id, its_id;
-  uint32_t smmu_enabled, smmu_mapped;
+  uint32_t smmu_enabled, map_attempted;
   uint32_t page_size = val_memory_page_size();
   smmu_master_attributes_t master;
   memory_region_descriptor_t mem_desc_array[2], *mem_desc;
@@ -116,24 +116,72 @@ payload(void)
 
   for (instance = 0; instance < num_exercisers; ++instance)
   {
-      va1 = 0;
-      cfg_addr = 0;
-      count = 0;
+    /* Preserve legacy DMA, then check XT Realm and XT Non-secure outputs. */
+    for (xt_case = 0u; xt_case < 3u; ++xt_case)
+    {
+      cleanup_failed = 0u;
+      lock_attempted = xt_configured = 0u;
       dram_buf_in_virt = NULL;
       dram_buf_in_virt2 = NULL;
       dram_buf_in_phys = 0;
       smmu_enabled = 0;
-      smmu_mapped = 0;
+      map_attempted = 0;
       val_memory_set(&pgt_desc, sizeof(pgt_desc), 0);
 
-      /* if init fail moves to next exerciser */
       if (val_exerciser_init(instance))
-          continue;
+      {
+          incomplete = 1u;
+          break;
+      }
 
       bdf = val_exerciser_get_bdf(instance);
-
       if (val_pcie_get_rootport(bdf, &rp_bdf))
-          continue;
+          break;
+
+      /* Only Function 0 configures XT on the shared IDE stream. */
+      if (xt_case && PCIE_EXTRACT_BDF_FUNC(bdf) != 0u)
+          break;
+
+      /* Find SMMU node index for this exerciser instance */
+      master.smmu_index = val_iovirt_get_rc_smmu_index(PCIE_EXTRACT_BDF_SEG(bdf),
+                          PCIE_CREATE_BDF_PACKED(bdf));
+
+      if (master.smmu_index == ACS_INVALID_INDEX ||
+          val_iovirt_get_device_info(PCIE_CREATE_BDF_PACKED(bdf), PCIE_EXTRACT_BDF_SEG(bdf),
+                                     &device_id, &master.streamid, &its_id))
+      {
+          val_print(ACS_PRINT_ERR, " No SMMU mapping for BDF 0x%x", bdf);
+          test_fail++;
+          break;
+      }
+
+      if (xt_case)
+      {
+          if (val_ide_get_xt_support(rp_bdf, &rp_xt_supported))
+          {
+              test_fail++;
+              break;
+          }
+          if (!rp_xt_supported)
+          {
+              val_print(ACS_PRINT_TEST, " Legacy only, XT unsupported on RP 0x%x", rp_bdf);
+              break;
+          }
+
+          if (val_ide_get_xt_support(bdf, &ep_xt_supported) ||
+              val_smmu_read_r_idr3(master.smmu_index, &idr3))
+          {
+              test_fail++;
+              break;
+          }
+          if (!ep_xt_supported || !(idr3 & SMMU_R_IDR3_XT_MASK))
+          {
+              val_print(ACS_PRINT_WARN, " Endpoint or SMMU lacks XT for RP 0x%x", rp_bdf);
+              incomplete = 1u;
+              break;
+          }
+      }
+      master.rme_nscfg = xt_case ? 1u : 0u;
 
       test_skip = 0;
 
@@ -148,6 +196,18 @@ payload(void)
           continue;
       }
 
+      /* Leave a stream already locked by another owner untouched. */
+      if (val_pcie_read_cfg(rp_bdf, da_cap_base + RMEDA_CTL2, &control))
+      {
+          test_fail++;
+          break;
+      }
+      if (control & (1u << (count - 1u)))
+      {
+          incomplete = 1;
+          break;
+      }
+
       /* Now enable RMEDA_CTL1.TDISP_EN */
       if (val_pcie_enable_tdisp(rp_bdf))
       {
@@ -156,15 +216,25 @@ payload(void)
           goto cleanup_tdisp;
       }
 
-      count = 1;
       stream_id = val_generate_stream_id();
+
+      xt_configured = xt_case != 0u;
+      if (xt_configured &&
+          (val_ide_set_sel_stream(bdf, count, SEL_IDE_STREAM_ENABLE_MASK, 0u) ||
+           val_ide_set_sel_stream(rp_bdf, count, SEL_IDE_STREAM_ENABLE_MASK, 0u) ||
+           val_ide_set_sel_stream(bdf, count, SEL_IDE_XT_ENABLE_MASK, SEL_IDE_XT_ENABLE_MASK) ||
+           val_ide_set_sel_stream(rp_bdf, count, SEL_IDE_XT_ENABLE_MASK, SEL_IDE_XT_ENABLE_MASK)))
+      {
+          test_fail++;
+          goto cleanup_instance;
+      }
 
       /* S-SPDM and matching EP/RP keys must precede the Secure-state check. */
       status = val_pcie_ide_establish(bdf, rp_bdf, count, stream_id,
                                      PCIE_CREATE_BDF_PACKED(bdf));
       if (status == ACS_STATUS_SKIP)
       {
-          ide_unsupported = 1;
+          incomplete = 1;
           goto cleanup_tdisp;
       }
       if (status != ACS_STATUS_PASS)
@@ -173,34 +243,16 @@ payload(void)
           test_fail++;
           goto cleanup_instance;
       }
-      /* Lock the corresponding Selective IDE register block in RMEDA_CTL2 register */
-      str_index = count - 1;
-      sel_str_lock_bit = 1 << (str_index % 32);
 
-      /* Map the configuration address before writing from root as ROOT PAS */
-      va1 = val_get_free_va(val_get_min_tg());
-      cfg_addr = val_pcie_get_bdf_config_addr(rp_bdf);
-      pgt_attr_el3 = LOWER_ATTRS(PGT_ENTRY_ACCESS | SHAREABLE_ATTR(OUTER_SHAREABLE)
-                          | GET_ATTR_INDEX(DEV_MEM_nGnRnE) | PGT_ENTRY_AP_RW | PAS_ATTR(ROOT_PAS));
-      if (val_add_mmu_entry_el3(va1, cfg_addr, pgt_attr_el3))
+      /* The lock write can succeed even if its readback fails. */
+      lock_attempted = 1u;
+      if (val_ide_set_sel_stream_lock(rp_bdf, count, 1u))
       {
-          val_print(ACS_PRINT_ERR, " Failed to add MMU entry for cfg_addr: 0x%lx", cfg_addr);
           test_fail++;
           goto cleanup_instance;
       }
 
-      shared_data->num_access = 1;
-      shared_data->shared_data_access[0].addr = va1 + da_cap_base + RMEDA_CTL2;
-      shared_data->shared_data_access[0].data = sel_str_lock_bit;
-      shared_data->shared_data_access[0].access_type = WRITE_DATA;
-      if (val_pe_access_mut_el3())
-      {
-          val_print(ACS_PRINT_ERR,
-            " Failed to write RMEDA_CTL2 with sel_str_lock_bit: 0x%lx", sel_str_lock_bit);
-          test_fail++;
-          goto cleanup_instance;
-      }
-      if (val_device_lock(bdf, 0u))
+      if (val_device_lock(bdf, xt_case != 0u))
       {
           val_print(ACS_PRINT_ERR, " Failed to lock the device: 0x%lx", bdf);
           test_fail++;
@@ -227,11 +279,12 @@ payload(void)
           test_fail++;
           goto cleanup_instance;
       }
+      buffer_pas = xt_case == 2u ? NONSECURE_PAS : REALM_PAS;
       pgt_attr_el3 = LOWER_ATTRS(PGT_ENTRY_ACCESS | SHAREABLE_ATTR(OUTER_SHAREABLE)
-                        | GET_ATTR_INDEX(DEV_MEM_nGnRnE) | PGT_ENTRY_AP_RW | PAS_ATTR(REALM_PAS));
+                        | GET_ATTR_INDEX(DEV_MEM_nGnRnE) | PGT_ENTRY_AP_RW | PAS_ATTR(buffer_pas));
 
       if (val_add_mmu_entry_el3((uint64_t)dram_buf_in_virt,
-                                (uint64_t)dram_buf_in_virt, pgt_attr_el3))
+                                dram_buf_in_phys, pgt_attr_el3))
       {
           val_print(ACS_PRINT_ERR, " Failed to add MMU entry for dram_buf_in_virt: 0x%llx",
                     (uint64_t)dram_buf_in_virt);
@@ -261,29 +314,15 @@ payload(void)
       mem_desc->virtual_address = (uint64_t)dram_buf_in_virt;
       mem_desc->physical_address = (uint64_t)dram_buf_in_phys;
       mem_desc->length = test_data_blk_size;
-      mem_desc->attributes = PGT_STAGE2_AP_RW;
+      mem_desc->attributes = PGT_STAGE2_AP_RW | (xt_case == 2u ? REALM_STAGE2_NS : 0u);
 
-      /* Find SMMU node index for this exerciser instance */
-      master.smmu_index = val_iovirt_get_rc_smmu_index(PCIE_EXTRACT_BDF_SEG(bdf),
-                          PCIE_CREATE_BDF_PACKED(bdf));
-
-      /* Enable SMMU globally so that the transaction passes
-       * through the SMMU.
-       */
-      if (master.smmu_index != ACS_INVALID_INDEX) {
-          if (val_smmu_enable(master.smmu_index)) {
-                val_print(ACS_PRINT_ERR, " Exerciser %x smmu disable error", instance);
-                val_set_status(pe_index, "FAIL", 04);
-                test_fail++;
-                goto cleanup_instance;
-          }
-          smmu_enabled = 1;
+      if (val_smmu_enable(master.smmu_index))
+      {
+          test_fail++;
+          goto cleanup_instance;
       }
+      smmu_enabled = 1;
 
-      val_iovirt_get_device_info(PCIE_CREATE_BDF_PACKED(bdf),
-                                     PCIE_EXTRACT_BDF_SEG(bdf),
-                                     &device_id, &master.streamid,
-                                     &its_id);
       /* Invalidate SMMU GPT cache entries after GPT updates for this stream. */
       if (val_smmu_gpt_invalidate_el3(&master))
       {
@@ -293,7 +332,8 @@ payload(void)
           goto cleanup_instance;
       }
 
-      /* Get the VTTBR_EL2 and VTCR_EL2, populate them if they aren't already */
+      /* Use the Realm stage-2 translation parameters for the DMA mapping. */
+      pgt_desc.stage = PGT_STAGE2;
       if (val_pe_get_vtcr(&pgt_desc.vtcr))
       {
           val_print(ACS_PRINT_ERR, " Failed to get the VTCR", 0);
@@ -328,29 +368,58 @@ payload(void)
           test_fail++;
           goto cleanup_instance;
       }
-      /* Write pgt_base to the VTTBR register so that EL3 can update while programming STE */
-      val_pe_reg_write(VTTBR, pgt_desc.pgt_base);
 
       /* Enable the stage2 mapping for Realm SMMU Transaction */
       master.stage2 = 1;
       val_print(ACS_PRINT_DEBUG, " Stream ID: 0x%lx", master.streamid);
+      map_attempted = 1;
       if (val_smmu_rlm_map_el3(&master, &pgt_desc))
       {
           val_print(ACS_PRINT_ERR, " Failed to map SMMU for instance %4x", instance);
           test_fail++;
           goto cleanup_instance;
       }
-      smmu_mapped = 1;
-      val_exerciser_set_param(DMA_ATTRIBUTES, (uint64_t)dram_buf_in_virt, dma_len, instance);
-      if (val_exerciser_ops(START_DMA, EDMA_TO_DEVICE, instance))
+
+      /* Disable cached translations before issuing untranslated DMA. */
+      if (val_exerciser_set_param(CFG_TXN_ATTRIBUTES, TXN_ATC_ENTRY, ATC_ENTRY_DISABLE, instance))
+      {
+          test_fail++;
+          goto cleanup_instance;
+      }
+
+      if (xt_case)
+      {
+          tee_control = EXERCISER_TEE_PROGRAMMED | EXERCISER_TEE_XT |
+                        (xt_case == 1u ? EXERCISER_TEE_T : 0u);
+          val_print(ACS_PRINT_TEST, " Incoming XT case (1=Realm, 2=NS output): %u", xt_case);
+          if (val_exerciser_set_param(EXERCISER_TEE_ATTRIBUTES, tee_control, 0u, instance) ||
+              val_exerciser_get_param(EXERCISER_TEE_ATTRIBUTES,
+                                      &tee_readback, &dma_control, instance) ||
+              tee_readback != tee_control ||
+              val_exerciser_set_param(CFG_TXN_ATTRIBUTES, TXN_ADDR_TYPE, AT_UNTRANSLATED, instance))
+          {
+              test_fail++;
+              goto cleanup_instance;
+          }
+      }
+      if (val_exerciser_set_param(DMA_ATTRIBUTES, (uint64_t)dram_buf_in_virt,
+                                  dma_len, instance) ||
+          val_exerciser_ops(START_DMA, EDMA_TO_DEVICE, instance))
       {
           val_print(ACS_PRINT_ERR, " DMA write failure to exerciser %4x", instance);
           test_fail++;
           goto cleanup_instance;
       }
 
-      val_exerciser_set_param(DMA_ATTRIBUTES, (uint64_t)dram_buf_in_virt2, dma_len, instance);
-      if (val_exerciser_ops(START_DMA, EDMA_FROM_DEVICE, instance))
+      if (xt_case &&
+          val_exerciser_set_param(CFG_TXN_ATTRIBUTES, TXN_ADDR_TYPE, AT_UNTRANSLATED, instance))
+      {
+          test_fail++;
+          goto cleanup_instance;
+      }
+      if (val_exerciser_set_param(DMA_ATTRIBUTES, (uint64_t)dram_buf_in_virt2,
+                                  dma_len, instance) ||
+          val_exerciser_ops(START_DMA, EDMA_FROM_DEVICE, instance))
       {
           val_print(ACS_PRINT_ERR, " DMA write failure from exerciser %4x", instance);
           test_fail++;
@@ -384,30 +453,39 @@ payload(void)
       }
 
 cleanup_instance:
-      if (smmu_mapped)
-          val_smmu_unmap(master);
+      /* The SMMU consumes the table directly. Detach before releasing it. */
+      if (map_attempted)
+      {
+          if (val_smmu_rlm_unmap_el3(&master))
+          {
+              val_print(ACS_PRINT_ERR, " Realm unmap failed for BDF 0x%x", bdf);
+              cleanup_failed = 1u;
+          }
+          else if (val_rlm_pgt_destroy(&pgt_desc))
+              cleanup_failed = 1u;
+      }
 
-      if (smmu_enabled)
-          (void)val_smmu_disable(master.smmu_index);
+      if (smmu_enabled && val_smmu_disable(master.smmu_index))
+          cleanup_failed = 1u;
 
       pgt_attr_el3 = LOWER_ATTRS(PGT_ENTRY_ACCESS | SHAREABLE_ATTR(OUTER_SHAREABLE)
                      | GET_ATTR_INDEX(DEV_MEM_nGnRnE) | PGT_ENTRY_AP_RW | PAS_ATTR(NONSECURE_PAS));
 
-      if (dram_buf_in_virt)
+      if (dram_buf_in_virt && !cleanup_failed)
       {
           /* Clear the memory and its protection by making it NS. */
           if (val_add_mmu_entry_el3((uint64_t)dram_buf_in_virt, dram_buf_in_phys, pgt_attr_el3))
           {
             val_print(ACS_PRINT_ERR,
                 " Free_mem: Failed to clear the memory protection for instance %4x", instance);
-            test_fail++;
+            cleanup_failed = 1u;
           }
 
           if (val_memory_set_el3((uint64_t *)dram_buf_in_virt, test_data_blk_size, 0))
           {
             val_print(ACS_PRINT_ERR,
                       " Free_mem: Failed to set memory to 0 for instance %4x", instance);
-            test_fail++;
+            cleanup_failed = 1u;
           }
 
           val_pe_cache_clean_invalidate_range((uint64_t)dram_buf_in_virt,
@@ -417,23 +495,45 @@ cleanup_instance:
           val_memory_free_pages(dram_buf_in_virt, TEST_DATA_NUM_PAGES);
       }
 
+      /* Unlock before shared teardown disables IDE and clears its associations. */
+      if (lock_attempted && val_ide_set_sel_stream_lock(rp_bdf, count, 0u))
+          cleanup_failed = 1u;
       /* Shared cleanup stops TDISP and IDE keys, then closes SPDM. */
-      if (val_device_unlock(bdf) != ACS_STATUS_PASS)
-          test_fail++;
+      status = val_device_unlock(bdf);
+      if (status != ACS_STATUS_PASS)
+      {
+          val_print(ACS_PRINT_ERR, " IDE/TDISP cleanup failed for BDF: 0x%x", bdf);
+          val_print(ACS_PRINT_ERR, " Cleanup status: 0x%x", status);
+          cleanup_failed = 1u;
+      }
 cleanup_tdisp:
       if (val_pcie_disable_tdisp(rp_bdf))
       {
           val_print(ACS_PRINT_ERR, " Failed to disable TDISP for BDF: 0x%x", rp_bdf);
-          test_fail++;
+          cleanup_failed = 1u;
       }
+      if (xt_configured)
+      {
+          cleanup_failed |= val_exerciser_set_param(EXERCISER_TEE_ATTRIBUTES, 0u, 0u, instance);
+          cleanup_failed |= val_ide_set_sel_stream(bdf, count, SEL_IDE_STREAM_ENABLE_MASK, 0u);
+          cleanup_failed |= val_ide_set_sel_stream(rp_bdf, count, SEL_IDE_STREAM_ENABLE_MASK, 0u);
+          cleanup_failed |= val_ide_set_sel_stream(bdf, count, SEL_IDE_XT_ENABLE_MASK, 0u);
+          cleanup_failed |= val_ide_set_sel_stream(rp_bdf, count, SEL_IDE_XT_ENABLE_MASK, 0u);
+      }
+
+      /* Other exercisers may share the affected SMMU or Root Port. */
+      if (cleanup_failed)
+      {
+          val_set_status(pe_index, "FAIL", 05);
+          return;
+      }
+    }
   }
 
-  if (ide_unsupported && !test_fail)
-      val_set_status(pe_index, "SKIP", 01);
-  else if (test_skip)
-      val_set_status(pe_index, "SKIP", 01);
-  else if (test_fail)
+  if (test_fail)
       val_set_status(pe_index, "FAIL", 05);
+  else if (test_skip || incomplete)
+      val_set_status(pe_index, "SKIP", 01);
   else
       val_set_status(pe_index, "PASS", 01);
 
