@@ -875,8 +875,8 @@ protected timing registers. Tests must not depend on timing left by earlier test
     -
 
       1. Enable TDISP and prepare a Secure, Locked IDE stream for the exerciser.
-      2. Perform DMA through a Realm SMMU stage-2 mapping and check that the data matches.
-      3. Remove the mapping and stop TDISP/IDE.
+      2. Check legacy DMA, then XT DMA through the Realm SMMU context to Realm and Non-secure memory.
+      3. Compare transferred data and restore the mapping and stream controls.
 
   * -
 
