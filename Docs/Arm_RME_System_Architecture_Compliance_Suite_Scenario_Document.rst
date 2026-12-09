@@ -987,13 +987,14 @@ protected timing registers. Tests must not depend on timing left by earlier test
 
     -
 
-      RKZBHV: When RMEDA_CTL1.TDISP_EN==1, the RP permits an incoming request to have IDE-Tbit==1 if it arrived on a Selective IDE Stream that is Locked and in the IDE Secure state or if this is enabled by an IMPLEMENTATION DEFINED configuration that is controlled by MSD firmware or a Trusted subsystem, and otherwise rejects the request.
+      RKZBHV: Check how the RP handles incoming requests with T or XT set on a Secure, unlocked Selective IDE stream when TDISP is enabled.
 
     -
 
-      1. Enable TDISP and prepare a Secure IDE stream with the RP stream Unlocked.
-      2. Start the TDI and perform DMA between distinct buffers.
-      3. Check that the buffers differ, then stop the TDI and release resources.
+      1. Enable TDISP and establish a Secure Selective IDE stream. Leave the RP stream unlocked.
+      2. Enter TDI RUN and issue a DMA read and write with T set. Check for Realm faults and compare the buffers.
+      3. If the RP supports XT, repeat step 2 with XT enabled and both DMA requests marked T=0, XT=1.
+      4. Stop the TDI, release the stream, clear the exerciser override and restore TDISP.
 
   * -
 
