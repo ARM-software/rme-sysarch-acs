@@ -19,6 +19,7 @@
 	    "ide_supported": 1
     },
     "rootport/rootport0": {
+        "xt_supported": true,
         "device_number": 1,
         "link_port_number": 0,
         "dpc_supported": true,
@@ -32,6 +33,8 @@
 	    "rmeda_dvsec_enable": 1,
         "__downstream__": {
             "exerciser/exerciser2": {
+                "xt_supported": true,
+                "is_mmio_ranges_non_tee": true,
                 "interrupt_pin_index": 4,
                 "device": 0,
                 "function": 0,
@@ -51,6 +54,8 @@
                 "aer_supported": true
             },
             "exerciser/exerciser3": {
+                "xt_supported": true,
+                "is_mmio_ranges_non_tee": true,
                 "device": 0,
                 "function": 1,
                 "interrupt_pin_index": 4,
@@ -70,6 +75,7 @@
         }
     },
     "rootport/rootport1": {
+        "xt_supported": false,
         "device_number": 2,
         "link_port_number": 1,
         "dpc_supported": true,
@@ -83,6 +89,8 @@
 	    "rmeda_dvsec_enable": 1,
         "__downstream__": {
             "exerciser/exerciser4": {
+                "xt_supported": true,
+                "is_mmio_ranges_non_tee": true,
                 "interrupt_pin_index": 4,
                 "device": 0,
                 "function": 0,
@@ -102,6 +110,8 @@
                 "aer_supported": true
             },
             "exerciser/exerciser5": {
+                "xt_supported": true,
+                "is_mmio_ranges_non_tee": true,
                 "device": 0,
                 "function": 1,
                 "interrupt_pin_index": 4,

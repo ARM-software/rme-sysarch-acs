@@ -22,6 +22,7 @@ identify an ACS exerciser.
     * Transaction Monitoring
     * CXL and CDA Commands
     * CHI-C2C SEC_SID Control
+    * TEE Attribute Control and Transaction Monitoring
 
 ## Introduction to PCIe Exerciser Endpoint Device
 
@@ -77,6 +78,9 @@ Exerciser BAR0 space contains the following control and support registers:
 
  Transaction Trace Control       Control bit to start/stop transaction monitoring.       0x44
  Register
+
+ TEE Attribute Control           Program T and XT for outgoing DMA requests; a read      0x4c
+ Register                        supplies a safe incoming request to monitor.
 
  CXL Command Register            CXL/CDA command opcode, control, and status.            0x80
 
@@ -642,9 +646,9 @@ Note: Each beat in a burst transaction is recorded as a single separate transact
   transaction byte size is calculated as log2(bytes). For example, if size is 8, bit3 of the upper 16 bits
   will be set.
   -------------------------------------------------------------------------
-    31:16                   15:5       4     3     2     1     0
+    31:16                   15:7             6    5   4     3     2     1     0
   -------------------------------------------------------------------------
-    Transaction byte size   Reserved   SNP   CMO   C/M   R/W   Type
+    Transaction byte size   Reserved          XT   T   SNP   CMO   C/M   R/W   Type
 
 
 
@@ -662,6 +666,8 @@ The PAL returns normalized record flags to ACS:
 | `EXERCISER_TXN_ATTR_CONFIG` | 2 | Configuration transaction |
 | `EXERCISER_TXN_ATTR_CACHE_MAINTENANCE` | 3 | Incoming cache-maintenance operation |
 | `EXERCISER_TXN_ATTR_SNOOP` | 4 | Actual incoming snoop |
+| `EXERCISER_TXN_ATTR_T` | 5 | T attribute |
+| `EXERCISER_TXN_ATTR_XT` | 6 | XT attribute |
 
 The reference PAL passes through the trace attribute word. An exerciser with a
 different format must translate its observations to these flags. The SNOOP bit
@@ -679,6 +685,21 @@ must not be synthesized solely from READ or CACHE_MAINTENANCE.
     queries each consume another record; they cannot reconstruct a single
     transaction. Start a fresh capture for each observation and match both the
     address and required operation attributes.
+
+**TEE Attribute Control and Transaction Monitoring**
+
+`TEE_ATTR_CTL` at BAR0 offset `0x4c` is a 32-bit read/write register. Bit 0
+programs T, bit 1 programs XT, and bit 2 enables those programmed values for
+subsequent exerciser DMA requests. With bit 2 clear, DMA uses the exerciser's
+default attributes. Bits 31:3 are reserved. Reading the register is a safe
+incoming request stimulus and does not change its control value.
+
+The transaction monitor captures T and XT only while monitoring is enabled.
+It records them in bits 5 and 6 of the first transaction attributes word.
+The PAL exposes these fields through `TRANSACTION_RECORD` and provides
+`EXERCISER_TEE_STIMULUS` for the safe
+register address. See the [Exerciser API porting guide](Exerciser_API_porting_guide.md).
+Monitoring control accesses are excluded from the trace.
 
 ## RME System ACS test coverage
 

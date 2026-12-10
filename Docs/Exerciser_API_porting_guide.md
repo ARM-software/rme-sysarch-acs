@@ -636,6 +636,34 @@ pass `EXERCISER_SEC_SID_DEFAULT` as `sec_sid`. The reference PAL clears the
 register, including its valid bit. This differs from programming `0b00`,
 which explicitly selects Non-secure while leaving the override enabled.
 
+## TEE attributes in transaction monitoring
+
+The reference exerciser uses `TEE_ATTR_CTL` at BAR0 offset `0x4C` to program
+outgoing DMA attributes. Bit 0 selects T, bit 1 selects XT, and bit 2 enables
+the programmed values. Reading this register is a safe incoming request
+stimulus and does not change the programmed control value.
+
+For `EXERCISER_TEE_ATTRIBUTES`, `pal_exerciser_get_param()` must return both
+register values on success.
+
+| Output | Reference register | Fields |
+| --- | --- | --- |
+| `Value1` | `TEE_ATTR_CTL` | Bits 0, 1 and 2 report T, XT and the programmed-value enable bit, respectively. |
+| `Value2` | `DMACTL1` | Bits [11:10] report the DMA address type. `0b01` selects `AT_UNTRANSLATED`, `0b10` selects `AT_TRANSLATED` and `0b11` selects `AT_RESERVED`. |
+
+Ports with a different register layout must translate these fields to the
+reference bit positions and encodings before returning them.
+
+Incoming T and XT are reported in each transaction monitoring record, not in a
+separate probe register. The reference five-word record places T in bit 5 and
+XT in bit 6 of its first (attributes) word. A port with a different native
+format must return these normalized flags through `TRANSACTION_RECORD`.
+Capture is active only between
+`START_TXN_MONITOR` and `STOP_TXN_MONITOR`; the PAL must preserve each record's
+attributes and address together. `EXERCISER_TEE_STIMULUS` returns the physical
+address of a safe exerciser register to read for an incoming request check.
+The START and STOP control accesses must not be recorded.
+
 ## License
 
 Arm RME System ACS is distributed under the Apache License 2.0. See
