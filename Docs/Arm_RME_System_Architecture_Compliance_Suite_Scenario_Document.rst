@@ -792,9 +792,9 @@ protected timing registers. Tests must not depend on timing left by earlier test
     -
 
       1. Establish Secure IDE, lock the Root Port stream, and bring the TDI to RUN.
-      2. Outgoing requests: issue Non-secure and Realm PE reads with RP XT disabled and enabled; verify the T/XT captured by the exerciser.
+      2. Outgoing requests: issue Non-secure and Realm PE reads with RP XT disabled and enabled; verify T/XT in the exerciser transaction record.
       3. Incoming requests: use untranslated DMA to verify NS/Realm context and PAS selection, rejection of a PAS mismatch, recovery, and RP XT clearing. No DPT is required.
-      4. ATC Invalidate: enable ATS, issue a Realm invalidate, and verify a fresh capture with {XT,T}={0,1}.
+      4. ATC Invalidate: enable ATS, issue a Realm invalidate, and verify a fresh monitored record with {XT,T}={0,1}.
       5. Restore device and SMMU state after each phase. Stop on failure; report SKIP if a phase cannot be completed, otherwise PASS.
 
 
