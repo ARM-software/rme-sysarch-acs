@@ -33,6 +33,12 @@
 #include "include/val_el32.h"
 #include "include/pal_interface.h"
 
+#include "include/val_exerciser.h"
+#include "include/val_pcie_enumeration.h"
+#include "include/val_pe.h"
+#include "include/val_pgt.h"
+#include "include/val_smmu.h"
+
 #define TEST_DATA_1 0xabababab
 #define TEST_DATA_2 0xcdcdcdcd
 
@@ -792,33 +798,42 @@ val_pcie_ide_establish_streams(uint32_t bdf, uint32_t rp_bdf,
     }
   }
 
-  /* Prepare one address range for the shared endpoint's exerciser BARs.
-   * This includes the selected P2P target without requiring test-specific setup.
-   * Probe while the functions are unlocked and before enabling the stream.
-  */
-  if (rid_base != rid_limit) {
-    stage = " PCIe IDE setup: shared endpoint BAR range";
-    for (i = 0; i < bdf_table->num_entries; ++i) {
-      uint32_t peer_bdf = bdf_table->device[i].bdf;
-      uint32_t bar_index;
-      uint64_t base, size, limit;
+  /* Associate BAR traffic even when only Function 0 is enumerated. Include
+   * shared endpoint functions for P2P, probing before locking or enabling IDE.
+   */
+  stage = " PCIe IDE setup: shared endpoint BAR range";
+  for (i = 0; i < bdf_table->num_entries; ++i) {
+    uint32_t peer_bdf = bdf_table->device[i].bdf;
+    uint32_t bar_index, low, high;
+    uint64_t base, size, limit;
 
-      /* Ignore the function field when matching functions of the same device. */
-      if ((peer_bdf & ~0xffu) != ide_bdf)
-        continue;
-      val_pcie_get_mmio_bar(peer_bdf, &base);
-      base &= ~(uint64_t)0xfu;
-      if (!base)
-        continue;
-      if (val_pcie_get_bar_index(peer_bdf, base, &bar_index) ||
-          val_pcie_get_memory_bar_size(peer_bdf, bar_index, &size) ||
-          !size || base > ~(uint64_t)0 - (size - 1u))
+    /* Include control BAR0 as well as the DMA/data BARs of this device. */
+    if ((peer_bdf & ~0xffu) != ide_bdf)
+      continue;
+    for (bar_index = 0u; bar_index < TYPE0_MAX_BARS; ++bar_index) {
+      if (val_pcie_read_cfg(peer_bdf, TYPE01_BAR + bar_index * 4u, &low))
         goto cleanup;
-      limit = base + size - 1u;
-      if (base < bar_base)
-        bar_base = base;
-      if (limit > bar_limit)
-        bar_limit = limit;
+      if ((low & 1u) != 0u)
+        continue;
+      high = 0u;
+      if (((low >> BAR_MDT_SHIFT) & BAR_MDT_MASK) == BITS_64) {
+        if (bar_index + 1u >= TYPE0_MAX_BARS ||
+            val_pcie_read_cfg(peer_bdf, TYPE01_BAR + (bar_index + 1u) * 4u, &high))
+          goto cleanup;
+      }
+      base = ((uint64_t)high << 32) | (low & BAR_MASK);
+      if (base) {
+        if (val_pcie_get_memory_bar_size(peer_bdf, bar_index, &size) ||
+            !size || base > ~(uint64_t)0 - (size - 1u))
+          goto cleanup;
+        limit = base + size - 1u;
+        if (base < bar_base)
+          bar_base = base;
+        if (limit > bar_limit)
+          bar_limit = limit;
+      }
+      if (((low >> BAR_MDT_SHIFT) & BAR_MDT_MASK) == BITS_64)
+        ++bar_index;
     }
   }
 

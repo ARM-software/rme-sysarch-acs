@@ -93,6 +93,9 @@
 #define SMMU_CONFIG_MECID      0x9
 #define SMMU_RLM_GPT_INV       0xA
 #define SMMU_GET_R_IDR3        0xB
+#define SMMU_RLM_EVENT_LAST    0xE
+#define SMMU_RLM_EVENT_ACK     0x10
+#define SMMU_RLM_ATC_INV       0x11
 
 /* WatchDog register offset */
 #define WD_IIDR_OFFSET 0xFCC

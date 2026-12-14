@@ -373,6 +373,7 @@ uint32_t val_el3_add_gpt_entry(uint64_t arg0, uint64_t arg1)
     INFO("gpccr->orgn = %d\n", gpt_desc.gpccr.orgn);
     INFO("gpccr->irgn = %d\n", gpt_desc.gpccr.irgn);
     INFO("gpccr->sh = %d\n", gpt_desc.gpccr.sh);
+
         /* Get GPTBR */
     base = val_el3_read_gptbr_el3();
     INFO("GPT_base = 0x%lx\n", base);
@@ -384,6 +385,7 @@ uint32_t val_el3_add_gpt_entry(uint64_t arg0, uint64_t arg1)
         return 1;
     l0gptsz = gpt_desc.gpccr.l0gptsz + 30;
     l0_idx_width = (pps > l0gptsz) ? (pps - l0gptsz) : 0;
+
     /* The level 0 GPT is aligned in memory to the greater of:
         1. the size of the level 0 GPT in bytes.
         2. 4KB.
@@ -403,8 +405,10 @@ uint32_t val_el3_add_gpt_entry(uint64_t arg0, uint64_t arg1)
     if (IS_GPT_ENTRY_TABLE(*l0_entry))
     {
         VERBOSE("The Table Descriptor\n");
+
         /* Table_descriptor[63:52,11:4] = RES0 */
         *l0_entry &= ~((((0x1ull << 12) - 1) << 52) | (((0x1ull << 8) - 1) << 4));
+
         /* Table_descriptor[51:12] = Next level Base address */
         gpt_desc.gpt_base = *l0_entry & (((0x1ull << 40) - 1) << 12);
         VERBOSE("val_pe_gpt_map_add: gpt_desc.gpt_base at L0 = %lx     \n", gpt_desc.gpt_base);
@@ -577,6 +581,7 @@ uint64_t val_el3_modify_gpt_gpi(uint64_t entry, uint64_t pa, uint8_t level, uint
                 ERROR("Invalid GPI 0x%lx", gpi);
             if (gpi != GPI)
             {
+
                 /* To change the memory mapping to the required security state */
                 entry &= ~(0xfull << 4);
                 entry |= (GPI << 4);
@@ -585,6 +590,7 @@ uint64_t val_el3_modify_gpt_gpi(uint64_t entry, uint64_t pa, uint8_t level, uint
         case 1:
             if (IS_GPT_ENTRY_CONTIG(entry))
             {
+
                 /* Contiguous Decsriptor */
                 gpi = (entry >> 4) & 0xf;           //Contiguous_descriptor_entry[7:4] = GPI value
                 VERBOSE("val_pe_gpt_map_add: gpi  = %lx     \n", gpi);
@@ -593,14 +599,17 @@ uint64_t val_el3_modify_gpt_gpi(uint64_t entry, uint64_t pa, uint8_t level, uint
                     ERROR("Invalid GPI 0x%lx", gpi);
                 if (gpi != GPI)
                 {
+
                     /* To change the memory mapping to the required security state */
                     entry &= ~(0xfull << 4);
                     entry |= (GPI << 4);
                 }
                 break;
             } else {
+
                 /* Granule Descriptor */
                 uint8_t gpi_index = (pa >> p) & 0xf; //PA[p+3:p] = Index for the GPI value
+
                 /* Granules_descriptor[4*i + 3: 4*i] = GPI value */
                 gpi = (entry >> (4 * gpi_index)) & 0xf;
                 VERBOSE("val_pe_gpt_map_add: gpi  = %lx     \n", gpi);
@@ -609,6 +618,7 @@ uint64_t val_el3_modify_gpt_gpi(uint64_t entry, uint64_t pa, uint8_t level, uint
                     ERROR("Invalid GPI 0x%lx", gpi);
                 if (gpi != GPI)
                 {
+
                     /* To change the memory mapping to the required security state */
                     entry &= ~(0xfull << (4 * gpi_index));
                     entry |= (GPI << (4 * gpi_index));
@@ -696,6 +706,7 @@ uint32_t val_el3_add_mmu_entry(uint64_t arg0, uint64_t arg1, uint64_t arg2)
             *table_desc |= attr;
             break;
         }
+
         /* If a descriptor has no entry or is a block descriptor or the address
          * of the descriptor is un-initialized,
          * then populate it with the right address to be used from the free memory
@@ -728,6 +739,7 @@ uint32_t val_el3_add_mmu_entry(uint64_t arg0, uint64_t arg1, uint64_t arg2)
             val_el3_mem_barrier();
 
             if (replace_block_desc) {
+
                 /* Break-before-make is required when replacing a live block
                  * with a table. The replacement table is pre-populated with
                  * equivalent child descriptors before invalidating the block so
@@ -781,8 +793,10 @@ val_el3_modify_desc(uint64_t table_desc, uint8_t start_bit, uint64_t value_to_se
         --num_bits;
     }
     bit_mask -= 1;
+
     /* To clear the bits from "start_bit" to "start_bit + num_bits" position */
     table_desc &= ~(bit_mask << start_bit);
+
     /* To set the bits at the "start_bit" position to required value_to_set */
     return table_desc |= (value_to_set << start_bit);
 
@@ -870,6 +884,7 @@ static uint32_t fill_translation_table(tt_descriptor_t tt_desc,
             *table_desc |= mem_desc->attributes;
             *table_desc |= PGT_ENTRY_ACCESS_SET;
             INFO("      page_descriptor = 0x%lx\n", *table_desc);
+
             /* Keep a count of number of L3 tables filled. If the number exceedes the limit, move
                to next L2 table and continue.  */
             increment_pgt_index(tt_desc.level, get_entries_per_level(pg_size));
@@ -891,6 +906,7 @@ static uint32_t fill_translation_table(tt_descriptor_t tt_desc,
             offset = 0;
             continue;
         }
+
         /*
         If there's no descriptor populated at current index of this page_table, or
         If there's a block descriptor, allocate new page, else use the already populated address.
