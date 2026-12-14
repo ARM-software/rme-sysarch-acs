@@ -405,6 +405,12 @@ pal_exerciser_get_param (
       case MSIX_ATTRIBUTES:
           *Value1 = pal_mmio_read(Base + MSICTL);
           return pal_mmio_read(Base + MSICTL) | MASK_BIT;
+
+      case EXERCISER_TEE_STIMULUS:
+          *Value1 = Base + TEE_ATTR_CTL;
+          *Value2 = 0u;
+          return 0;
+
       case EXERCISER_TEE_ATTRIBUTES:
           /* Read back the programmed T/XT control and DMA control register. */
           *Value1 = pal_mmio_read(Base + TEE_ATTR_CTL);

@@ -2086,6 +2086,97 @@ uint32_t val_el3_smmu_access_enable(uint64_t smmu_base)
     return val_el3_smmu_root_cr0_write(smmu_base, control | SMMU_ROOT_ACCESSEN);
 }
 
+/* Return the latest pending event and producer snapshot; reject overflow before attribution. */
+static uint32_t
+smmu_last_rlm_event(uint64_t index)
+{
+    smmu_dev_t        *smmu;
+    smmu_queue_type_t *queue;
+    uint32_t           prod;
+    uint32_t           cons;
+    uint32_t           mask;
+    uint64_t          *event;
+
+    if (!g_smmu || index >= g_num_smmus)
+        return 1;
+
+    smmu  = &g_smmu[index];
+    queue = &smmu->evnt_type;
+    if (!smmu->base || !queue->base || queue->queue.log2nent >= 31u)
+        return 1;
+
+    /* A DMA response can precede publication of its Realm fault event. */
+    if (smmu_cmdq_issue_cmd(smmu, CMDQ_OP_CMD_SYNC) ||
+        smmu_cmdq_poll_until_consumed(smmu))
+        return 1;
+
+    prod = val_el3_mmio_read(smmu->base + SMMU_R_PAGE1_REG(smmu, SMMU_R_EVTQ_PROD));
+    cons = val_el3_mmio_read(smmu->base + SMMU_R_PAGE1_REG(smmu, SMMU_R_EVTQ_CONS));
+    if ((prod ^ cons) & (1u << 31)) /* Overflow makes attribution unreliable. */
+        return 1;
+
+    mask = (1u << queue->queue.log2nent) - 1u;
+
+    /* Result slots: producer, event word 0 (ID/SID), and fault address. Empty means no event. */
+    shared_data->shared_data_access[0].data = prod;
+    shared_data->shared_data_access[1].data = 0;
+    shared_data->shared_data_access[2].data = 0;
+    if (((prod ^ cons) & ((mask << 1) | 1u)) == 0u)
+        return 0;
+
+    event = (uint64_t *)(queue->base + ((prod - 1u) & mask) * queue->entry_size);
+    for (uint32_t i = 0; i < EVTQ_DWORDS_PER_ENT; ++i)
+        val_el3_invalidate_cache(&event[i]);
+    val_el3_mem_barrier();
+    shared_data->shared_data_access[1].data = event[0];
+    shared_data->shared_data_access[2].data = event[2];
+    return 0;
+}
+
+/* Consume only the single event just attributed by the caller. */
+static uint32_t
+smmu_ack_rlm_event(uint64_t index, uint32_t expected_prod)
+{
+    smmu_dev_t *smmu;
+    uint32_t    prod;
+    uint32_t    cons;
+    uint32_t    mask;
+
+    if (!g_smmu || index >= g_num_smmus)
+        return 1;
+
+    smmu = &g_smmu[index];
+    if (!smmu->base || smmu->evnt_type.queue.log2nent >= 31u)
+        return 1;
+
+    prod = val_el3_mmio_read(smmu->base + SMMU_R_PAGE1_REG(smmu, SMMU_R_EVTQ_PROD));
+    cons = val_el3_mmio_read(smmu->base + SMMU_R_PAGE1_REG(smmu, SMMU_R_EVTQ_CONS));
+    mask = (1u << (smmu->evnt_type.queue.log2nent + 1u)) - 1u;
+    if (prod != expected_prod || ((prod ^ cons) & (1u << 31)) || ((prod - cons) & mask) != 1u)
+        return 1;
+
+    val_el3_mem_barrier();
+    val_el3_mmio_write(smmu->base + SMMU_R_PAGE1_REG(smmu, SMMU_R_EVTQ_CONS), prod);
+    return 0;
+}
+
+/* IHI0070 CMD_ATC_INV: SSV=0, Size=52 invalidates the entire address space. */
+static uint32_t
+smmu_rlm_atc_invalidate(uint32_t index, uint32_t sid)
+{
+    uint64_t    cmd[QUEUE_DWORDS_PER_ENT] = {0};
+    smmu_dev_t *smmu;
+
+    if (!g_smmu || index >= g_num_smmus || !g_smmu[index].base)
+        return 1;
+
+    smmu   = &g_smmu[index];
+    cmd[0] = ((uint64_t)sid << 32) | 0x40u;
+    cmd[1] = 52u;
+    return smmu_cmdq_write_cmd(smmu, cmd) || smmu_cmdq_issue_cmd(smmu, CMDQ_OP_CMD_SYNC) ||
+           smmu_cmdq_poll_until_consumed(smmu);
+}
+
 void val_el3_smmu_root_config_service(uint64_t arg0, uint64_t arg1, uint64_t arg2)
 {
   uint64_t data;
@@ -2131,6 +2222,15 @@ void val_el3_smmu_root_config_service(uint64_t arg0, uint64_t arg1, uint64_t arg
               shared_data->error_msg[i] = '\0';
          }
          break;
+       case SMMU_RLM_ATC_INV:
+           shared_data->status_code = smmu_rlm_atc_invalidate((uint32_t)arg1, (uint32_t)arg2);
+           break;
+       case SMMU_RLM_EVENT_ACK:
+           shared_data->status_code = smmu_ack_rlm_event(arg1, (uint32_t)arg2);
+           break;
+       case SMMU_RLM_EVENT_LAST:
+           shared_data->status_code = smmu_last_rlm_event(arg1);
+           break;
        case SMMU_RLM_SMMU_UNMAP:
          memcpy((void *)&smmu_attr, (void *)arg1, sizeof(smmu_master_attributes_t));
          if (val_el3_smmu_unmap(smmu_attr))

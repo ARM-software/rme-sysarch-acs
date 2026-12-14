@@ -922,3 +922,38 @@ uint32_t val_smmu_rlm_configure_mecid(smmu_master_attributes_t *smmu_attr, uint3
     return 0;
   }
 }
+
+/* Snapshot producer, event word 0 and fault address without consuming the event. */
+uint32_t
+val_smmu_last_rlm_event_el3(uint32_t  smmu_index,
+                            uint32_t *producer,
+                            uint64_t *word,
+                            uint64_t *address)
+{
+  if (producer == NULL || word == NULL || address == NULL)
+    return 1;
+
+  UserCallSMC(ARM_ACS_SMC_FID, SMMU_CONFIG_SERVICE, SMMU_RLM_EVENT_LAST, smmu_index, 0);
+  if (shared_data->status_code)
+    return 1;
+  *producer = (uint32_t)shared_data->shared_data_access[0].data;
+  *word     = shared_data->shared_data_access[1].data;
+  *address  = shared_data->shared_data_access[2].data;
+  return 0;
+}
+
+/* Consume only the attributed event, rejecting a changed producer or extra events. */
+uint32_t
+val_smmu_ack_rlm_event_el3(uint32_t smmu_index, uint32_t producer)
+{
+  UserCallSMC(ARM_ACS_SMC_FID, SMMU_CONFIG_SERVICE, SMMU_RLM_EVENT_ACK, smmu_index, producer);
+  return shared_data->status_code;
+}
+
+/* Issue a Realm ATC invalidate for the SID and wait for command completion. */
+uint32_t
+val_smmu_rlm_atc_invalidate_el3(uint32_t smmu_index, uint32_t sid)
+{
+  UserCallSMC(ARM_ACS_SMC_FID, SMMU_CONFIG_SERVICE, SMMU_RLM_ATC_INV, smmu_index, sid);
+  return shared_data->status_code;
+}

@@ -362,6 +362,10 @@ MODULE_TEST_DISPATCHER_s g_module_test_table[MODULE_SENTINEL] = {
         .entry_fn = da_selective_ide_register_property_entry,
         .test_text = "da_selective_ide_register_property",
       },
+      [DA_ENTRY_DA_RJXRNG_REQUEST_ATTRIBUTES_ENTRY] = {
+        .entry_fn = da_rjxrng_request_attributes_entry,
+        .test_text = "da_rjxrng_request_attributes",
+      },
       [DA_ENTRY_DA_SMMU_XT_ROOTPORT_CONSISTENCY_ENTRY] = {
         .entry_fn = da_smmu_xt_rootport_consistency_entry,
         .test_text = "da_smmu_xt_rootport_consistency",

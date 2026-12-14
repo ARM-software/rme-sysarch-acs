@@ -18,6 +18,8 @@
 #ifndef __RME_ACS_DA_H__
 #define __RME_ACS_DA_H__
 
+#include "pal_interface.h"
+
 uint32_t val_is_coherent_da_supported(void);
 
 void val_da_get_addr_asso_block_base(uint32_t *num_sel_ide_stream_supp,
@@ -146,6 +148,7 @@ uint32_t da_rootport_write_full_protect_property_entry(uint32_t num_pe);
 uint32_t da_rootport_implements_rmeda_dvsec_entry(uint32_t num_pe);
 uint32_t da_rootport_write_protect_property_entry(uint32_t num_pe);
 uint32_t da_interconnect_regs_rmsd_protected_entry(uint32_t num_pe);
+uint32_t da_rjxrng_request_attributes_entry(uint32_t num_pe);
 uint32_t da_smmu_xt_rootport_consistency_entry(uint32_t num_pe);
 
 #endif
