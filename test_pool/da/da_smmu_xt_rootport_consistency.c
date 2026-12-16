@@ -54,7 +54,7 @@ payload(void)
   uint32_t device_id, its_id, r_idr3;
   uint32_t tee_control, dma_length, phase, transfer;
   uint32_t rp_state_saved, stream_configured, xt_attempted, smmu_enabled, ns_pgt_created,
-           ns_smmu_mapped, rlm_smmu_mapped, gpt_updated;
+           ns_map_attempted, rlm_smmu_mapped, gpt_updated;
 
   pe_index = val_pe_get_index_mpid(val_pe_get_mpid());
 
@@ -157,7 +157,7 @@ payload(void)
     xt_attempted      = 0u;
     smmu_enabled      = 0u;
     ns_pgt_created    = 0u;
-    ns_smmu_mapped    = 0u;
+    ns_map_attempted  = 0u;
     rlm_smmu_mapped   = 0u;
     gpt_updated       = 0u;
     result            = ACS_STATUS_ERR;
@@ -356,13 +356,13 @@ payload(void)
 
     /* Install the valid NS STE used by the baseline and XT-cleared requests. */
     master.stage2 = 0u;
+    /* Mapping can fail after the STE is programmed. */
+    ns_map_attempted = 1u;
     if (val_smmu_map(master, pgt_desc_ns))
     {
       result = ACS_STATUS_ERR;
       goto cleanup;
     }
-
-    ns_smmu_mapped = 1u;
 
     /* Allocate the Realm STE using bypass, then invalidate it. A leaked XT=1
      * selects this invalid Realm STE and aborts.
@@ -492,7 +492,7 @@ payload(void)
     status = ACS_STATUS_PASS;
     if ((rlm_smmu_mapped != 0u) && val_smmu_rlm_unmap_el3(&master))
       status = ACS_STATUS_ERR;
-    if (ns_smmu_mapped != 0u)
+    if (ns_map_attempted != 0u)
     {
       master.stage2 = 0u;
       if (val_smmu_unmap(master))
