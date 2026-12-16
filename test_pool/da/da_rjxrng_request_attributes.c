@@ -516,13 +516,8 @@ static void payload(void)
       realm_pgt.ias = ns_pgt.ias;
       realm_pgt.oas = ns_pgt.oas;
       realm_pgt.stage = PGT_STAGE2;
-      if (val_pe_get_vtcr(&realm_pgt.vtcr) || val_rlm_pgt_create(memory, &realm_pgt))
-      {
-        status = ACS_STATUS_ERR;
-        goto cleanup;
-      }
 
-      realm_created = 1u;
+      /* Map the descriptors before EL3 creates the Realm page tables. */
       if (val_memory_map_el3_data((uint64_t)memory, sizeof(memory), NONSECURE_PAS) ||
           val_memory_map_el3_data((uint64_t)&realm_pgt, sizeof(realm_pgt), NONSECURE_PAS) ||
           val_memory_map_el3_data((uint64_t)&realm_master, sizeof(realm_master), NONSECURE_PAS))
@@ -530,6 +525,14 @@ static void payload(void)
         status = ACS_STATUS_ERR;
         goto cleanup;
       }
+
+      if (val_pe_get_vtcr(&realm_pgt.vtcr) || val_rlm_pgt_create(memory, &realm_pgt))
+      {
+        status = ACS_STATUS_ERR;
+        goto cleanup;
+      }
+
+      realm_created = 1u;
       if (val_smmu_rlm_map_el3(&realm_master, &realm_pgt))
       {
         status = ACS_STATUS_ERR;
